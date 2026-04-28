@@ -30,32 +30,53 @@ Browser apps that want to use LLMs face a messy decision: Prompt API if availabl
 
 ## Architecture
 
-### Package layout (monorepo)
+### Package layout (single package, subpath exports)
+
+One npm package — `llm-pick` — with `package.json` `exports` map declaring subpaths. Tree-shakeable; hosts pay only for what they import.
 
 ```
-@llm-pick/core              — recommender, signal primitive, scoring, profiles, benchmarks
-@llm-pick/react             — usePicker() hook
-@llm-pick/svelte            — pickerStore() for Svelte 5
+llm-pick/                            # one package
+  ./                                 # createPicker, signal, scoring, profiles, benchmarks
+  ./react                            # usePicker() hook
+  ./svelte                           # pickerStore() for Svelte 5
+  ./contract-tests                   # adapter contract test suite
 
-# Local adapters (browser-only) — provide catalog AND runner
-@llm-pick/adapter-prompt-api
-@llm-pick/adapter-webllm
-@llm-pick/adapter-transformers
+  # Local adapters (browser-only) — provide catalog AND runner
+  ./adapters/prompt-api
+  ./adapters/webllm
+  ./adapters/transformers
 
-# Cloud adapters (browser + Node + Edge) — provide catalog + metadata + optional usage probe; NO runner
-@llm-pick/adapter-anthropic
-@llm-pick/adapter-openai
-@llm-pick/adapter-google
-@llm-pick/adapter-groq
-@llm-pick/adapter-mistral
+  # Cloud adapters (browser + Node + Edge) — provide catalog + metadata + optional usage probe; NO runner
+  ./adapters/anthropic
+  ./adapters/openai
+  ./adapters/google
+  ./adapters/groq
+  ./adapters/mistral
 ```
 
-11 packages total. Boundary discipline:
-- Core never imports from any adapter.
+Hosts:
+```ts
+import { createPicker } from 'llm-pick';
+import { webllmAdapter } from 'llm-pick/adapters/webllm';
+import { anthropicAdapter } from 'llm-pick/adapters/anthropic';
+```
+
+Single npm install, single version, single repo. Tree-shaking gives the same bundle benefit as separate packages. Splitting into multiple packages remains an option later if maintenance demands it; this trade trades upfront publishing overhead for a future migration cost we may never pay.
+
+**Peer dependencies declared per subpath** (so unused subpaths don't drag deps):
+- `./react` → `peerDependency: react`
+- `./svelte` → `peerDependency: svelte`
+- `./adapters/webllm` → `peerDependency: @mlc-ai/web-llm`
+- `./adapters/transformers` → `peerDependency: @huggingface/transformers`
+- `./adapters/anthropic` → `peerDependency: @anthropic-ai/sdk` (optional — adapter only needs metadata, but having SDK enables richer probes)
+- etc.
+
+**Boundary discipline (enforced by lint rules in monorepo, not package boundaries):**
+- Core (`./`) never imports from `./adapters/*`.
 - Adapters never import from each other.
 - Hosts compose at integration time.
 
-Cloud adapters work in any JS runtime (just HTTP). Local adapters are browser-only.
+Cloud adapter subpaths work in any JS runtime (just HTTP). Local adapter subpaths are browser-only and throw at import time on Node.
 
 ### Why not bridge packages for AI SDK / LangChain?
 
@@ -69,13 +90,18 @@ Earlier draft included `@llm-pick/bridge-ai-sdk` etc. Removed, because it implie
 const picker = createPicker({
   adapters: Adapter[],
   profile: ProfilePresetName | ProfileConfig,    // default 'sensible-default'
-  cacheTTL?: { network?: '6h', cpu?: '24h', gpu?: '24h' },
+  cacheTTL?: { network?: Duration, cpu?: Duration, gpu?: Duration, usage?: Duration },
   runtime?: 'browser' | 'server',                 // auto-detected; explicit for SSR
+  freshTimeout?: Duration,                        // default '5s' — cap for pickOnce({wait:'fresh'})
   // injection points (mainly for tests):
   storage?: { get(k): string|null; set(k,v): void },
   benchRunner?: { network(): Promise<number>; cpu(): Promise<number>; gpu(): Promise<number> },
   clock?: { now(): number },
 });
+
+// Duration is either a number (milliseconds) or a string of the form
+// '<n><unit>' where unit is 's' | 'm' | 'h' | 'd'. Examples: 250, '6h', '5s', '7d'.
+type Duration = number | `${number}${'s' | 'm' | 'h' | 'd'}`;
 ```
 
 ### Signal primitives
@@ -99,9 +125,11 @@ picker.refresh(): Promise<void>
   // invalidate bench cache, re-run probes + benchmarks.
   // resolves when all in-flight refreshes complete.
 
-picker.pickOnce(overrides?: Partial<ProfileConfig> & { wait?: 'cached' | 'fresh' }): Promise<Selection | null>
+picker.pickOnce(overrides?: Partial<ProfileConfig> & { wait?: 'cached' | 'fresh', timeoutMs?: number }): Promise<Selection | null>
   // sugar — resolves on next valid selection.
-  // wait: 'cached' (default) returns whatever's available now; 'fresh' awaits bench refresh.
+  // wait: 'cached' (default) returns whatever's available now; 'fresh' awaits bench refresh,
+  //   capped by freshTimeout (default 5s). On timeout, resolves with whatever's currently best.
+  // timeoutMs overrides freshTimeout for this call.
   // overrides apply for this call only — picker state unchanged.
 
 picker.pickList(overrides?): Promise<Selection[]>
@@ -133,13 +161,16 @@ interface CloudSelection {
   score: number;
   reasoning: Reasoning;
 
-  provider: string;             // 'anthropic'
-  model: string;                // 'claude-haiku-4-5' — pass to your SDK
+  provider: string;             // 'anthropic' | 'openai' | 'google' | 'groq' | 'mistral' | custom
+                                // — kept as `string` for extensibility; built-in adapters use the literal forms above
+  model: string;                // 'claude-haiku-4-5' — pass to your SDK; adapter is authoritative
+                                // about which model id to recommend (pinned vs aliased)
   tier: 'free' | 'paid';
   contextWindow: number;
   costPerMTokInput?: number;
   costPerMTokOutput?: number;
-  remainingQuota?: { used: number; limit: number; unit: 'requests' | 'tokens'; resetAt?: Date };
+  usage?: UsageStatus;             // adapter-reported, multi-dimensional
+  tightestQuotaPct?: number;       // 0..1; min(remaining/limit) across all limits
   sdkHint?: string;             // informational, e.g. '@ai-sdk/anthropic'
 }
 
@@ -164,7 +195,6 @@ interface GenOpts {
   signal?: AbortSignal;
   maxTokens?: number;
   temperature?: number;
-  onToken?: (t: string) => void;
 }
 ```
 
@@ -183,6 +213,25 @@ interface Adapter {
 
   // Cloud-only
   getUsage?(): Promise<UsageStatus | null>;
+}
+
+interface DeviceProfile {
+  cores: number;
+  deviceMemoryGB: number | null;            // navigator.deviceMemory; capped at 8GB
+  hasGPU: boolean;
+  gpuMaxBuffer: number;                     // bytes
+  gpuVendor: string;
+  gpuArchitecture: string;
+  isMobile: boolean;
+  saveData: boolean;
+  effectiveType: '4g' | '5g' | '3g' | '2g' | 'slow-2g' | string;
+  downlinkMbps: number;
+  storageQuotaGB: number | null;
+  promptApiStatus: 'available' | 'downloadable' | 'downloading' | 'unavailable' | null;
+  // benchmark-derived; null when probe not yet complete
+  cpuBenchScore: number | null;             // ops/200ms in a normalized matmul workload
+  gpuBenchScore: number | null;             // tok/s estimate from compute shader
+  networkMbps: number | null;               // measured throughput
 }
 
 interface CatalogEntry {
@@ -204,14 +253,21 @@ interface CatalogEntry {
 }
 
 interface UsageStatus {
+  // Multiple concurrent limits — adapter reports all that apply.
+  // Picker's quota score uses the most-constraining limit (lowest remaining %).
+  limits: UsageLimit[];
+}
+
+interface UsageLimit {
   used: number;
   limit: number;
   unit: 'requests' | 'tokens';
+  window: 'minute' | 'hour' | 'day' | 'month';
   resetAt?: Date;
 }
 ```
 
-Adapter packages export contract test suite from `@llm-pick/core/contract-tests` and run it in their own test files for forward-compat.
+Adapter implementations import the contract test suite from `llm-pick/contract-tests` and run it in their own test files for forward-compat.
 
 ## Profile system
 
@@ -252,26 +308,46 @@ interface PredicateContext {
   adapterAvailable: boolean;
   isCached(entry): boolean;
   estimatedLoadSec(entry): number;
-  qualityScore(entry): number;     // 0..1
+  // All score functions return ABSOLUTE 0..1 — independent of other registered adapters.
+  qualityScore(entry): number;
   speedScore(entry): number;
   fitScore(entry): number;
   costScore(entry): number;
-  remainingQuotaPct(entry): number | null;
+  remainingQuotaPct(entry): number | null;     // null if quota unknown for this entry
 }
 ```
 
 ### Pick algorithm
 
 1. **Hard filter** — drop entries failing any `hard` constraint.
-2. **Tier resolution** — if `tiers` is defined: assign each surviving entry to its first matching tier (or `none` → drop). If `tiers` is undefined: every surviving entry goes to a single implicit tier (no ordinal exclusion; pure soft-sort).
-3. **Soft sort** — within each tier, sort by weighted score from `soft`.
+2. **Tier resolution** — if `tiers` is defined: assign each surviving entry to its first matching tier using **absolute scores** (or `none` → drop). If `tiers` is undefined: every surviving entry goes to a single implicit tier (no ordinal exclusion; pure soft-sort).
+3. **Soft sort** — within each tier, sort by weighted **absolute score sum** from `soft`.
 4. **Final order** — concatenate tiers ascending, soft-sort within. Top is `selection`; full sequence is `list`.
 
-Score normalization: every axis is normalized to 0..1 *during* pick using the current candidate set as the reference range. Emitted `score` field is the soft-sort weighted sum normalized to 0..1.
+### Two kinds of score (important)
+
+**Absolute scores**: deterministic 0..1 values computed from `(catalog entry + bench cache + device profile)` alone. Adding or removing other adapters does NOT change an entry's absolute score. Predicates (`t.minQuality(0.7)`) and `PredicateContext.qualityScore(entry)` always return absolute scores. This makes tier predicates stable and meaningful — `0.7` means "objectively quality at this level", not "in the top 30% of currently registered models".
+
+**Relative scores**: emitted on `Selection.score` for display purposes only. Computed as the entry's weighted-absolute-score-sum normalized to `[0,1]` *within the current candidate set* — useful for UI "this is 0.92 of the best available" but irrelevant to tier matching.
+
+Tier predicates and soft-sort use absolute. Display uses relative. Never mix.
+
+### Profile composition
+
+```ts
+import { composeProfile, profiles } from 'llm-pick';
+
+const myProfile = composeProfile(profiles.sensibleDefault, {
+  hard: { excludeFamilies: ['gemma'] },
+  soft: { preferLocal: true },
+});
+```
+
+Deep-merges `hard` and `soft`. Replaces `tiers` outright if provided in the patch (replacing tiers piecemeal is too error-prone).
 
 ### Built-in profiles
 
-Each preset is a `ProfileConfig` exported as a const from core.
+Each preset is a `ProfileConfig` exported as a const from `llm-pick` (e.g., `profiles.sensibleDefault`).
 
 | Name | Intent |
 |---|---|
@@ -287,7 +363,7 @@ Each preset is a `ProfileConfig` exported as a const from core.
 ### Tier composition helpers
 
 ```ts
-import { tiers as t } from '@llm-pick/core';
+import { tiers as t } from 'llm-pick';
 
 profile: {
   tiers: [
@@ -340,7 +416,11 @@ Reasoning emitted with each selection includes per-axis score + which axes drove
 | CPU | matmul microbench in Worker, ops/200ms window | ~200ms | 24h |
 | GPU | WebGPU compute shader; matmul throughput | ~500ms | 24h |
 
-All run in parallel during `init()`. All cache to localStorage under `llm-pick.bench.v1`. Stale → trigger async refresh (does NOT block pick).
+All run in parallel during `init()`. All cache to localStorage under the namespaced key `llm-pick.bench.v1`. Stale → trigger async refresh (does NOT block pick).
+
+**Concurrency**: multiple `createPicker` instances on the same page share the bench cache. Writes are last-write-wins (no locking). Acceptable since each axis converges to similar values in steady state.
+
+**Worker packaging**: the CPU bench worker is a small standalone module shipped inside `llm-pick`. Bundlers detect it via the standard `new Worker(new URL('./bench-worker.js', import.meta.url), { type: 'module' })` pattern. Hosts using Vite, Webpack 5, esbuild, or Bun bundle it automatically; older bundlers may need a worker-loader plugin.
 
 ### Static signals (no probe)
 
@@ -420,7 +500,7 @@ init() (parallel):
 | Core unit + framework wrappers | `bun test` + happy-dom |
 | Adapter unit | `bun test` with `mock.module` for fetch/imports |
 | Local adapter browser integration | Playwright (separate harness) |
-| Adapter contract conformance | `bun test` running shared suite from `@llm-pick/core/contract-tests` |
+| Adapter contract conformance | `bun test` running shared suite imported from `llm-pick/contract-tests` |
 | Built-in profile snapshots | `bun test` snapshot |
 
 ### DI for testability
@@ -445,11 +525,11 @@ Storage, benchRunner, clock are injectable. Tests run in pure Node with determin
 User's stated cascade: Prompt API → cached strong model → fast-loading local → cloud passing benchmark.
 
 ```ts
-import { createPicker, tiers as t } from '@llm-pick/core';
-import { promptApiAdapter } from '@llm-pick/adapter-prompt-api';
-import { webllmAdapter } from '@llm-pick/adapter-webllm';
-import { transformersAdapter } from '@llm-pick/adapter-transformers';
-import { anthropicAdapter } from '@llm-pick/adapter-anthropic';
+import { createPicker, tiers as t } from 'llm-pick';
+import { promptApiAdapter } from 'llm-pick/adapters/prompt-api';
+import { webllmAdapter } from 'llm-pick/adapters/webllm';
+import { transformersAdapter } from 'llm-pick/adapters/transformers';
+import { anthropicAdapter } from 'llm-pick/adapters/anthropic';
 
 const picker = createPicker({
   adapters: [
@@ -486,11 +566,11 @@ if (sel.kind === 'local') {
 
 ## Versioning & adapter contract stability
 
-- Core `1.0.0` ships the `Adapter` contract above.
-- Contract changes (new required method, signature change) → core major bump; adapters must update.
-- Adding optional methods to the contract → core minor bump; adapters can ignore.
-- Adapters declare `peerDependencies: { "@llm-pick/core": "^1.0.0" }`.
-- Catalog entry shape changes follow the same rules.
+- Single semver track for the whole package.
+- `Adapter` contract additions (new optional methods) → minor bump.
+- `Adapter` contract changes (new required method, signature change) → major bump; all bundled adapters updated in the same release.
+- `CatalogEntry` shape changes follow the same rules.
+- Subpath `exports` map is part of the public contract — removing or renaming a subpath is a breaking change.
 
 ## Out of scope (v1)
 
@@ -503,6 +583,7 @@ if (sel.kind === 'local') {
 
 ## Open items
 
-- Initial monorepo location: standalone repo (`github.com/<user>/llm-pick`) vs nested workspace inside domain-finder. Recommend **standalone** to encourage clean separation; domain-finder consumes via published packages or local file: link during dev.
+- Initial repo location: standalone repo (`github.com/<user>/llm-pick`) vs nested workspace inside domain-finder. Recommend **standalone** to encourage clean separation; domain-finder consumes via published version or local `file:` link during dev.
 - Migration plan for domain-finder: keep current inline picker working; integrate `llm-pick` as additive in a follow-up PR; remove old code only after parity.
-- Initial adapter scope for v1 release: probably ship core + react + svelte + 3 local adapters + 2 cloud adapters (anthropic, google for free-tier). Other clouds in v1.1.
+- Initial adapter scope for v1 release: ship the core entry point + react + svelte subpaths + 3 local adapters + 2 cloud adapters (anthropic, google for free-tier). Other cloud adapters land in v1.1.
+- Adding/removing adapters at runtime is not supported in v1; adapters are registered once at `createPicker` time.
