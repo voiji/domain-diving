@@ -122,9 +122,8 @@ mkdir -p ~/my-dev/llm-pick && cd ~/my-dev/llm-pick && git init
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
+    "noEmit": true,
     "declaration": true,
-    "outDir": "dist",
-    "rootDir": "src",
     "types": ["bun-types"],
     "skipLibCheck": true,
     "isolatedModules": true,
@@ -135,6 +134,8 @@ mkdir -p ~/my-dev/llm-pick && cd ~/my-dev/llm-pick && git init
   "exclude": ["node_modules", "dist"]
 }
 ```
+
+(`noEmit: true` because `tsup` handles emit — the `tsc --noEmit` script just typechecks. `rootDir` and `outDir` are intentionally absent to allow `tests/` to be included alongside `src/`.)
 
 - [ ] **Step 4: Write bunfig.toml**
 
