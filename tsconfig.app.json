@@ -4,8 +4,9 @@
     "target": "es2023",
     "lib": ["ES2023", "DOM"],
     "module": "esnext",
-    "types": ["vite/client"],
+    "types": ["vite/client", "bun", "dom-chromium-ai"],
     "skipLibCheck": true,
+    "rootDir": "./src",
 
     /* Bundler mode */
     "moduleResolution": "bundler",
