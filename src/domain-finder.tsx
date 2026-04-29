@@ -14,6 +14,7 @@ import { TldPicker } from './components/TldPicker';
 import { CandidatesList } from './components/CandidatesList';
 import { FavoritesPanel } from './components/FavoritesPanel';
 import { HistoryPanel } from './components/HistoryPanel';
+import { AdHocCheck } from './components/AdHocCheck';
 
 const EXAMPLE_PROMPTS = [
   'a meditation app for new parents that times exercises to the baby nap',
@@ -102,6 +103,14 @@ export default function DomainDivining() {
               disabled={search.isWorking}
               onSubmit={start}
               showExamples={!idea && search.attempts.length === 0 && search.phase === 'idle'}
+            />
+
+            <AdHocCheck
+              allowed={tld.allowed}
+              favorites={favorites}
+              onCopy={copy}
+              copiedDomain={copiedDomain}
+              disabled={search.isWorking}
             />
 
             <TldPicker tld={tld} disabled={search.isWorking} />
