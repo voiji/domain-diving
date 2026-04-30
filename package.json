@@ -15,7 +15,9 @@
     "format": "biome format . --write",
     "typecheck:tsgo": "tsgo --noEmit -p tsconfig.tsgo.json",
     "typecheck": "bun run check && bun run typecheck:tsgo",
-    "test": "bun test"
+    "test": "bun test",
+    "eval": "promptfoo eval --config evals/promptfooconfig.yaml",
+    "eval:view": "promptfoo view"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
@@ -34,6 +36,7 @@
     "@typescript/native-preview": "^7.0.0-dev.20260421.2",
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
+    "promptfoo": "^0.121.9",
     "svelte": "^5.55.2",
     "svelte-check": "^4.4.6",
     "tailwindcss": "^4.2.4",
@@ -41,6 +44,8 @@
     "vite": "^8.0.10"
   },
   "trustedDependencies": [
+    "better-sqlite3",
+    "esbuild",
     "onnxruntime-node",
     "protobufjs"
   ],

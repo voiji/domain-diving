@@ -222,7 +222,7 @@ function buildExamples(idea: string, tlds: string[], roundIdx: number): string {
 ]}`;
 }
 
-function buildLocalPrompt(
+export function buildLocalPrompt(
   idea: string,
   exclude: string[],
   count: number,
@@ -261,7 +261,7 @@ interface StyleBrief {
   brief: string;
 }
 
-const STYLE_BRIEFS: StyleBrief[] = [
+export const STYLE_BRIEFS: StyleBrief[] = [
   {
     key: 'literal',
     brief:
@@ -279,7 +279,7 @@ const STYLE_BRIEFS: StyleBrief[] = [
   },
 ];
 
-function buildCloudPrompt(
+export function buildCloudPrompt(
   idea: string,
   briefDef: StyleBrief,
   exclude: string[],

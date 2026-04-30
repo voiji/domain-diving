@@ -13,6 +13,9 @@ dist-ssr
 build
 .svelte-kit
 *.local
+evals/results/*.json
+!evals/results/baseline.json
+.promptfoo
 
 docs/superpowers
 

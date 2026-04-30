@@ -3,6 +3,7 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.js",
+    "evals/**/*.ts",
     ".svelte-kit/ambient.d.ts",
     ".svelte-kit/non-ambient.d.ts"
   ],

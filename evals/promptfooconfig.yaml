@@ -1,0 +1,48 @@
+# Domain-finder eval suite.
+#
+# Run:
+#   bun run eval                   # uses providers below; reads ANTHROPIC_API_KEY
+#   bun run eval -- --filter-providers ollama  # local-only (needs `ollama serve`)
+#   bun run eval:view              # opens result UI in browser
+#
+# Defaults to the *cloud* prompt + a small Anthropic model so the suite runs
+# fast in CI without ollama. Add ollama providers below when you want to
+# benchmark tiny local models — the same prompt, just different model.
+description: domain-finder generation quality
+
+prompts:
+  - id: local-prompt
+    label: local-style (used for ollama / browser-LLM)
+    raw: file://prompts/local.ts
+  - id: cloud-prompt
+    label: cloud-style — literal brief
+    raw: file://prompts/cloud.ts
+
+providers:
+  # Cloud — fast, deterministic enough at temp=0.7
+  - id: anthropic:messages:claude-haiku-4-5-20251001
+    label: claude-haiku-4-5
+    config:
+      max_tokens: 1200
+      temperature: 0.7
+  # Local — optional. Uncomment / install ollama to run these.
+  # - id: ollama:chat:llama3.2:1b
+  #   label: llama-3.2-1b
+  #   config: { temperature: 0.8, num_predict: 900 }
+  # - id: ollama:chat:qwen2.5:3b
+  #   label: qwen-2.5-3b
+  #   config: { temperature: 0.8, num_predict: 900 }
+
+# Tests reference the dataset YAML — promptfoo expands it row-by-row.
+tests: file://datasets/ideas.yaml
+
+# Default assertions applied to every test row. Variables (idea, bucket)
+# come from each row, so the grader can apply bucket-specific floors.
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assertions/grade.ts
+
+# Where to write per-run results. Path is relative to project root (cwd).
+# Promptfoo also keeps a SQLite history at ~/.promptfoo/.
+outputPath: evals/results/latest.json

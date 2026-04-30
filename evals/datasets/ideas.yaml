@@ -1,0 +1,70 @@
+# Eval dataset — fixed inputs the generator must handle gracefully.
+# Each row is a promptfoo test case. `vars` flow into the prompt template
+# (idea) and the grader (bucket). `description` shows in the output table.
+#
+# - good:       lots of strong topical keywords, easy to ground
+# - borderline: short or vague; relies on model to invent
+# - bad:        adversarial / ambiguous / very generic
+
+- description: pdf editing toolkit online
+  vars:
+    idea: "pdf editing toolkit online"
+    bucket: good
+- description: meditation app for new parents
+  vars:
+    idea: "a meditation app for new parents that times exercises to the baby nap"
+    bucket: good
+- description: indie newsletter European trains
+  vars:
+    idea: "an indie newsletter about lesser-known European trains"
+    bucket: good
+- description: handmade ceramic mugs marketplace
+  vars:
+    idea: "a marketplace for handmade ceramic mugs from small studios"
+    bucket: good
+- description: kubernetes pod log analyzer
+  vars:
+    idea: "developer tools for analyzing kubernetes pod logs"
+    bucket: good
+- description: fermented foods subscription box
+  vars:
+    idea: "subscription box for fermented foods and starter kits"
+    bucket: good
+- description: no-code form builder
+  vars:
+    idea: "no-code form builder with conditional logic"
+    bucket: good
+- description: AI video transcription for podcasters
+  vars:
+    idea: "AI-powered video transcription and clipping for podcasters"
+    bucket: good
+
+- description: a calendar
+  vars:
+    idea: "a calendar"
+    bucket: borderline
+- description: tools for makers
+  vars:
+    idea: "tools for makers"
+    bucket: borderline
+- description: habit tracker
+  vars:
+    idea: "habit tracker"
+    bucket: borderline
+- description: remote team standup helper
+  vars:
+    idea: "remote team standup helper"
+    bucket: borderline
+
+- description: thing
+  vars:
+    idea: "thing"
+    bucket: bad
+- description: garbage input
+  vars:
+    idea: "asdf qwerty"
+    bucket: bad
+- description: all-stopwords
+  vars:
+    idea: "the best one"
+    bucket: bad
