@@ -64,15 +64,34 @@ The `.gitignore` keeps `latest.json` out but lets `baseline.json` through.
 evals/
 ├── promptfooconfig.yaml       # main config (providers, tests, assertions)
 ├── prompts/
-│   ├── local.ts               # wraps buildLocalPrompt from src/lib/names
-│   └── cloud.ts               # wraps buildCloudPrompt
+│   ├── local-tiny.ts          # buildLocalPrompt with tier='tiny' (count=6)
+│   ├── local-small.ts         # buildLocalPrompt with tier='small' (count=10)
+│   └── cloud.ts               # buildCloudPrompt — literal brief
 ├── assertions/
-│   └── grade.ts               # custom grader: relevance/validity/uniqueness
+│   └── grade.ts               # custom grader: relevance/validity/uniqueness;
+│                              # sniffs tier from rendered prompt's `Generate N`
 ├── datasets/
 │   └── ideas.yaml             # 15 ideas across good/borderline/bad
 └── results/
+    ├── baseline.json          # known-good run (kept in git)
     └── latest.json            # most recent run (gitignored)
 ```
+
+## Tier-aware grading
+
+The grader applies different `MIN_VALID_NAMES` floors per tier — tiny models
+structurally produce fewer parseable names per round (a 1B Llama tops out at
+3-4 even when asked for 6) and the production search loop multiplies rounds,
+so single-round expectations should be lower:
+
+| tier  | good | borderline | bad |
+|-------|-----:|-----------:|----:|
+| tiny  | 3    | 2          | 0   |
+| small | 6    | 4          | 0   |
+| mid   | 8    | 5          | 0   |
+
+Relevance floor is bucket-only — same bar across tiers; we don't grade
+hallucinations on a curve.
 
 ## Adding a new test idea
 

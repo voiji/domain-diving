@@ -11,27 +11,40 @@
 description: domain-finder generation quality
 
 prompts:
-  - id: local-prompt
-    label: local-style (used for ollama / browser-LLM)
-    raw: file://prompts/local.ts
-  - id: cloud-prompt
-    label: cloud-style — literal brief
-    raw: file://prompts/cloud.ts
+  - id: local-tiny
+    label: local-tiny (≤2B; count=6, t=0.6)
+    raw: file://prompts/local-tiny.ts
+  - id: local-small
+    label: local-small (3-7B; count=10, t=0.75)
+    raw: file://prompts/local-small.ts
+  # Cloud prompt — uncomment when ANTHROPIC_API_KEY is set.
+  # - id: cloud-prompt
+  #   label: cloud-style — literal brief
+  #   raw: file://prompts/cloud.ts
 
 providers:
-  # Cloud — fast, deterministic enough at temp=0.7
-  - id: anthropic:messages:claude-haiku-4-5-20251001
-    label: claude-haiku-4-5
+  # Cloud — uses cloud-prompt (literal brief only; production fans out 3 briefs).
+  # Uncomment when ANTHROPIC_API_KEY is set in the environment.
+  # - id: anthropic:messages:claude-haiku-4-5-20251001
+  #   label: claude-haiku-4-5
+  #   prompts: [cloud-prompt]
+  #   config:
+  #     max_tokens: 1200
+  #     temperature: 0.7
+  # Local — uses local-prompt. Needs `ollama serve` + models pulled.
+  # `vars.tier` is consumed by evals/prompts/local.ts → buildLocalPrompt.
+  # `config.temperature` + `config.num_predict` should mirror TIER_CONFIG
+  # in src/lib/names.ts so the eval matches what the browser would do.
+  - id: ollama:llama3.2:1b
+    label: llama-3.2-1b
     config:
-      max_tokens: 1200
-      temperature: 0.7
-  # Local — optional. Uncomment / install ollama to run these.
-  # - id: ollama:chat:llama3.2:1b
-  #   label: llama-3.2-1b
-  #   config: { temperature: 0.8, num_predict: 900 }
-  # - id: ollama:chat:qwen2.5:3b
-  #   label: qwen-2.5-3b
-  #   config: { temperature: 0.8, num_predict: 900 }
+      temperature: 0.6
+      num_predict: 1500
+  - id: ollama:qwen2.5:3b
+    label: qwen-2.5-3b
+    config:
+      temperature: 0.75
+      num_predict: 1100
 
 # Tests reference the dataset YAML — promptfoo expands it row-by-row.
 tests: file://datasets/ideas.yaml

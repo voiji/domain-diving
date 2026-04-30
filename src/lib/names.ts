@@ -200,6 +200,45 @@ const STYLE_LEANS = [
   'tool/instrument metaphors related to the topic itself (no random nature/safari/animal angles)',
 ];
 
+// =====================================================================================
+// Local model tiering — same prompt won't survive a 1B and a 7B model. Tiny
+// models drop count + drop style leans (can't follow abstract direction);
+// mid sticks with the full prompt.
+// =====================================================================================
+export type LocalTier = 'tiny' | 'small' | 'mid';
+
+interface TierConfig {
+  count: number;
+  maxTokens: number;
+  temperature: number;
+  /** Tiny models can't follow rotated style leans — they drift. Pin one. */
+  pinnedLeanIndex?: number;
+}
+
+export const TIER_CONFIG: Record<LocalTier, TierConfig> = {
+  // ≤2B — token-budget-starved, JSON-fragile. Half the names, more headroom,
+  // pinned to the most concrete style ("compound real words"), lower temp.
+  tiny: { count: 6, maxTokens: 1500, temperature: 0.6, pinnedLeanIndex: 0 },
+  // 3–7B — handles 10 entries reliably; rotates leans for variety.
+  small: { count: 10, maxTokens: 1100, temperature: 0.75 },
+  // 8B+ — current production behavior.
+  mid: { count: 12, maxTokens: 900, temperature: 0.8 },
+};
+
+// Derive tier from a Selection's id. We rely on the parameter count baked
+// into the model name (`llama3.2:1b`, `qwen2.5-3b`, etc.). Unknown shapes
+// fall through to `small` — best-guess middle ground.
+export function tierFromSelection(sel: Selection): LocalTier {
+  if (sel.kind !== 'local') return 'mid';
+  const id = sel.id.toLowerCase();
+  const m = id.match(/(\d+(?:\.\d+)?)\s*b\b/);
+  if (!m) return 'small';
+  const params = parseFloat(m[1]);
+  if (params <= 2) return 'tiny';
+  if (params <= 8) return 'small';
+  return 'mid';
+}
+
 function buildExamples(idea: string, tlds: string[], roundIdx: number): string {
   const tld1 = tlds[0] ?? 'com';
   const tld2 = tlds.find((t) => t !== tld1) ?? tld1;
@@ -225,10 +264,11 @@ function buildExamples(idea: string, tlds: string[], roundIdx: number): string {
 export function buildLocalPrompt(
   idea: string,
   exclude: string[],
-  count: number,
   tlds: string[],
   roundIdx: number,
+  tier: LocalTier = 'mid',
 ): string {
+  const cfg = TIER_CONFIG[tier];
   const excludeNote = exclude.length
     ? `\nAlready considered (do NOT repeat): ${exclude.slice(-150).join(', ')}.`
     : '';
@@ -240,8 +280,9 @@ export function buildLocalPrompt(
   const kwLine = kws.length
     ? `Topic words: ${kws.join(', ')}. Most names should clearly relate to one — either by including it as a substring, deriving from it, or evoking the same concept. A few brandable outliers are fine if they fit the idea well.`
     : '';
-  const lean = STYLE_LEANS[roundIdx % STYLE_LEANS.length];
-  return `Generate ${count} domain names for: "${idea}".
+  const leanIdx = cfg.pinnedLeanIndex ?? roundIdx % STYLE_LEANS.length;
+  const lean = STYLE_LEANS[leanIdx];
+  return `Generate ${cfg.count} domain names for: "${idea}".
 
 ${kwLine}
 ${tldLine}
@@ -249,7 +290,7 @@ This round, lean toward: ${lean}.
 Each name: 4-14 lowercase letters before the TLD. No hyphens, no digits.
 For each name, the rationale must be a 4–8 word phrase that explains how THAT specific name fits THIS specific idea — not a generic "X angle, descriptive" template.${excludeNote}
 
-Respond with ONE JSON object only, no markdown, no commentary, no extra text. Same shape — produce ${count} entries grounded in the idea above:
+Respond with ONE JSON object only, no markdown, no commentary, no extra text. Same shape — produce ${cfg.count} entries grounded in the idea above:
 ${buildExamples(idea, tlds, roundIdx)}`;
 }
 
@@ -382,10 +423,12 @@ async function localGenerateRound(
   opts: RoundOpts,
 ): Promise<NameResult[]> {
   if (sel.kind !== 'local') throw new Error('localGenerateRound: not a local selection');
-  const prompt = buildLocalPrompt(idea, exclude, 12, opts.tlds, opts.round);
+  const tier = tierFromSelection(sel);
+  const cfg = TIER_CONFIG[tier];
+  const prompt = buildLocalPrompt(idea, exclude, opts.tlds, opts.round, tier);
   const genOpts: { signal?: AbortSignal; maxTokens?: number; temperature?: number } = {
-    maxTokens: 900,
-    temperature: 0.8,
+    maxTokens: cfg.maxTokens,
+    temperature: cfg.temperature,
   };
   if (opts.signal !== undefined) genOpts.signal = opts.signal;
   const text = await sel.engine.generate(prompt, genOpts);
@@ -495,16 +538,58 @@ function extractJsonBlocks(s: string): unknown[] {
   return blocks;
 }
 
+// Models invent two common envelope shapes that bypass the strict
+// `{"domain": "…"}` shape we ask for:
+//
+//   A) `{"name": {"domain": "…", "rationale": "…"}}`  — Qwen's favorite when
+//      asked for an object-of-arrays vs. array-of-objects
+//   B) `{"name": "foo.com", "rationale": "…"}`        — Qwen aliases the
+//      domain field as `name`
+//
+// Walk one level of envelopes; alias `name`/`url`/`hostname` → `domain` when
+// they look like a domain. The downstream regex still validates shape.
+function looksLikeDomain(s: unknown): s is string {
+  return typeof s === 'string' && /\.[a-z]{2,}/i.test(s);
+}
+
+function unwrapName(item: unknown): RawName | null {
+  if (!item || typeof item !== 'object') return null;
+  const obj = item as Record<string, unknown>;
+  if (typeof obj.domain === 'string') return obj as RawName;
+
+  // Pattern B: aliased domain field
+  for (const key of ['name', 'url', 'hostname'] as const) {
+    if (looksLikeDomain(obj[key])) {
+      return {
+        domain: obj[key] as string,
+        rationale: typeof obj.rationale === 'string' ? obj.rationale : undefined,
+      };
+    }
+  }
+
+  // Pattern A: descend into single-key wrappers
+  for (const v of Object.values(obj)) {
+    if (v && typeof v === 'object' && typeof (v as Record<string, unknown>).domain === 'string') {
+      return v as RawName;
+    }
+  }
+  return null;
+}
+
+function pushIfName(out: RawName[], item: unknown): void {
+  const n = unwrapName(item);
+  if (n) out.push(n);
+}
+
 function flattenBlocks(blocks: unknown[]): RawName[] {
   const out: RawName[] = [];
   for (const b of blocks) {
     if (Array.isArray(b)) {
-      for (const item of b) if (item && typeof item === 'object') out.push(item as RawName);
+      for (const item of b) pushIfName(out, item);
     } else if (b && typeof b === 'object') {
       const obj = b as { names?: unknown; domain?: unknown };
       if (Array.isArray(obj.names)) {
-        for (const item of obj.names)
-          if (item && typeof item === 'object') out.push(item as RawName);
+        for (const item of obj.names) pushIfName(out, item);
       } else if (typeof obj.domain === 'string') {
         out.push(b as RawName);
       }
@@ -513,11 +598,22 @@ function flattenBlocks(blocks: unknown[]): RawName[] {
   return out;
 }
 
-// Regex extraction for malformed JSON (duplicate keys, missing brackets).
+// Regex extraction for malformed JSON (duplicate keys, missing brackets,
+// truncated arrays). Also matches `name|url|hostname` aliases since tiny
+// models routinely emit `"name": "foo.com"` instead of `"domain": "foo.com"`.
+// We require the captured value to contain a dot — keeps a stray
+// `"name": "Alice"` from sneaking in.
 function regexExtractPairs(s: string): RawName[] {
   const out: RawName[] = [];
-  const re = /"domain"\s*:\s*"([^"]+)"\s*(?:,\s*"rationale"\s*:\s*"([^"]+)")?/gi;
-  for (const m of s.matchAll(re)) out.push({ domain: m[1], rationale: m[2] });
+  const re =
+    /"(?:domain|name|url|hostname)"\s*:\s*"([^"]+\.[^"]+)"\s*(?:,\s*"rationale"\s*:\s*"([^"]*)")?/gi;
+  const seen = new Set<string>();
+  for (const m of s.matchAll(re)) {
+    const domain = m[1];
+    if (seen.has(domain)) continue;
+    seen.add(domain);
+    out.push({ domain, rationale: m[2] });
+  }
   return out;
 }
 
@@ -529,17 +625,9 @@ function plainListExtract(s: string): RawName[] {
   return out;
 }
 
-export function parseNamesJson(text: string): NameResult[] {
-  const clean = String(text || '')
-    .replace(/```json|```/gi, '')
-    .trim();
-
-  let raw: RawName[] = flattenBlocks(extractJsonBlocks(clean));
-  if (raw.length === 0) raw = regexExtractPairs(clean);
-  if (raw.length === 0) raw = plainListExtract(clean);
-
+function shapeFilter(raw: RawName[]): NameResult[] {
   const seen = new Set<string>();
-  const out = raw
+  return raw
     .map((n) => ({
       domain: String(n.domain ?? '')
         .toLowerCase()
@@ -559,8 +647,26 @@ export function parseNamesJson(text: string): NameResult[] {
       return stem.length >= 4 && stem.length <= 14;
     })
     .filter((n) => !PLACEHOLDER_STEMS.has(n.domain.split('.')[0]));
+}
 
-  if (import.meta.env?.DEV) {
-  }
+export function parseNamesJson(text: string): NameResult[] {
+  const clean = String(text || '')
+    .replace(/```json|```/gi, '')
+    .trim();
+
+  // Three escalating strategies; we run all and keep whichever produced the
+  // most names after shape-filtering. Earlier we'd stop at strategy 1 even
+  // when its parse yielded only the placeholder example (e.g. duplicate
+  // `"names":[…]` keys where JSON.parse keeps the *last* — usually the
+  // few-shot leaked back in the response).
+  const candidates: NameResult[][] = [
+    shapeFilter(flattenBlocks(extractJsonBlocks(clean))),
+    shapeFilter(regexExtractPairs(clean)),
+    shapeFilter(plainListExtract(clean)),
+  ];
+  const out = candidates.reduce(
+    (best, cur) => (cur.length > best.length ? cur : best),
+    [] as NameResult[],
+  );
   return out;
 }

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { filterRelevance, isRelevant, parseNamesJson, rationaleMentionsKeyword } from './names';
+import type { Selection } from 'llm-pick';
+import {
+  filterRelevance,
+  isRelevant,
+  parseNamesJson,
+  rationaleMentionsKeyword,
+  tierFromSelection,
+} from './names';
 
 const domains = (text: string) => parseNamesJson(text).map((n) => n.domain);
 
@@ -44,6 +51,44 @@ describe('parseNamesJson — strategy 1: balanced JSON blocks', () => {
       '{"names":[{"domain":"foundry.com","rationale":"hands-on workshop vibe"}]}',
     );
     expect(out[0].rationale).toBe('hands-on workshop vibe');
+  });
+});
+
+describe('parseNamesJson — single-key envelope unwrap', () => {
+  test('unwraps {"name": {…}} per item (Qwen-2.5-3b habit)', () => {
+    const out = domains(`[
+      {"name":{"domain":"foundry.com","rationale":"a"}},
+      {"name":{"domain":"plotline.io","rationale":"b"}}
+    ]`);
+    expect(out).toEqual(['foundry.com', 'plotline.io']);
+  });
+  test('unwraps {"name": {…}} inside {"names":[…]}', () => {
+    const out = domains(`{"names":[
+      {"name":{"domain":"foundry.com","rationale":"a"}},
+      {"name":{"domain":"plotline.io","rationale":"b"}}
+    ]}`);
+    expect(out).toEqual(['foundry.com', 'plotline.io']);
+  });
+  test('unwraps {"result": {…}} or other single-key wrappers', () => {
+    const out = domains(`[
+      {"result":{"domain":"foundry.com","rationale":"a"}}
+    ]`);
+    expect(out).toEqual(['foundry.com']);
+  });
+  test('aliases `name` (when string) as `domain` (Qwen alt habit)', () => {
+    const out = domains(`[
+      {"name":"foundry.com","rationale":"a"},
+      {"name":"plotline.io","rationale":"b"}
+    ]`);
+    expect(out).toEqual(['foundry.com', 'plotline.io']);
+  });
+  test('aliases `url` as `domain`', () => {
+    const out = domains(`[{"url":"foundry.com","rationale":"x"}]`);
+    expect(out).toEqual(['foundry.com']);
+  });
+  test('preserves rationale when aliasing name → domain', () => {
+    const parsed = parseNamesJson('[{"name":"foundry.com","rationale":"hands-on workshop"}]');
+    expect(parsed[0].rationale).toBe('hands-on workshop');
   });
 });
 
@@ -131,8 +176,41 @@ describe('parseNamesJson — edge cases', () => {
     expect(parseNamesJson('I cannot help with that request.')).toEqual([]);
   });
 
-  test('garbage envelope shape → []', () => {
-    expect(parseNamesJson('{"items":[{"name":"foundry.com"}]}')).toEqual([]);
+  test('garbage envelope without any domain-shaped strings → []', () => {
+    expect(parseNamesJson('{"items":[{"label":"foundry"}]}')).toEqual([]);
+  });
+  test('regex fallback now picks domains out of foreign envelopes (Qwen habit)', () => {
+    // Was previously rejected as "garbage envelope"; the richer regex now
+    // accepts `name` aliases when they look like a domain.
+    expect(domains('{"items":[{"name":"foundry.com"}]}')).toEqual(['foundry.com']);
+  });
+});
+
+describe('tierFromSelection', () => {
+  const local = (id: string): Selection =>
+    ({ kind: 'local', id, adapterId: 'webllm' }) as unknown as Selection;
+  const cloud = (model: string): Selection => ({ kind: 'cloud', model }) as unknown as Selection;
+
+  test('1B model → tiny', () => {
+    expect(tierFromSelection(local('Llama-3.2-1B-Instruct-q4f16_1-MLC'))).toBe('tiny');
+  });
+  test('0.5B model → tiny', () => {
+    expect(tierFromSelection(local('Qwen2.5-0.5B-Instruct'))).toBe('tiny');
+  });
+  test('3B model → small', () => {
+    expect(tierFromSelection(local('Qwen2.5-3B-Instruct'))).toBe('small');
+  });
+  test('8B model → small', () => {
+    expect(tierFromSelection(local('Llama-3.1-8B-Instruct'))).toBe('small');
+  });
+  test('70B model → mid', () => {
+    expect(tierFromSelection(local('Llama-3.1-70B-Instruct'))).toBe('mid');
+  });
+  test('cloud selection → mid (not used by local prompt path)', () => {
+    expect(tierFromSelection(cloud('claude-haiku-4-5'))).toBe('mid');
+  });
+  test('unknown id → small (best-guess middle)', () => {
+    expect(tierFromSelection(local('mystery-model'))).toBe('small');
   });
 });
 
