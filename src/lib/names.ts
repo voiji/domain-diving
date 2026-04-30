@@ -137,6 +137,38 @@ export function relevanceScore(domain: string, keywords: string[]): number {
   return score;
 }
 
+// Does the rationale text reference any topic keyword?
+// Probe is the same 4-char prefix used by `relevanceScore`, applied to a
+// lowercased rationale. Cheap stem-overlap check; no embeddings.
+export function rationaleMentionsKeyword(rationale: string, keywords: string[]): boolean {
+  if (!rationale || keywords.length === 0) return false;
+  const text = rationale.toLowerCase();
+  for (const k of keywords) {
+    const probe = k.slice(0, Math.min(4, k.length));
+    if (text.includes(probe)) return true;
+  }
+  return false;
+}
+
+// Topic-relevance gate. A candidate passes if EITHER the domain stem OR the
+// rationale references a topic keyword. With no keywords (very generic input),
+// we accept everything — no signal to filter on.
+//
+// This is the bar between "creative & on-topic" (e.g. brandable name with a
+// rationale that ties back to the idea) and "hallucination" (e.g. coinclip.io
+// for "pdf editing toolkit").
+export function isRelevant(n: NameResult, keywords: string[]): boolean {
+  if (keywords.length === 0) return true;
+  if (relevanceScore(n.domain, keywords) > 0) return true;
+  return rationaleMentionsKeyword(n.rationale, keywords);
+}
+
+export function filterRelevance(names: NameResult[], idea: string): NameResult[] {
+  const keywords = extractKeywords(idea);
+  if (keywords.length === 0) return names;
+  return names.filter((n) => isRelevant(n, keywords));
+}
+
 // =====================================================================================
 // Prompt construction — rotated style leans + topic-derived few-shot examples
 // keep successive rounds from producing the same names twice.
@@ -369,9 +401,20 @@ export async function generateRound(
   exclude: string[],
   opts: RoundOpts,
 ): Promise<NameResult[]> {
-  if (isLocalSelection(sel)) return localGenerateRound(sel, idea, exclude, opts);
-  if (isCloudSelection(sel)) return cloudGenerateRound(sel.model, idea, exclude, opts);
-  return [];
+  let raw: NameResult[] = [];
+  if (isLocalSelection(sel)) raw = await localGenerateRound(sel, idea, exclude, opts);
+  else if (isCloudSelection(sel)) raw = await cloudGenerateRound(sel.model, idea, exclude, opts);
+  else return [];
+
+  // Topic-relevance gate. Tiny models hallucinate off-topic candidates
+  // (e.g. coinclip.io for "pdf editing toolkit"); the gate is cheap and
+  // pushes that pain off the generator.
+  const filtered = filterRelevance(raw, idea);
+  if (import.meta.env?.DEV && filtered.length < raw.length) {
+    const dropped = raw.filter((n) => !filtered.includes(n)).map((n) => n.domain);
+    console.info('[domain-finder] dropped off-topic:', dropped);
+  }
+  return filtered;
 }
 
 // =====================================================================================

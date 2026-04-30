@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseNamesJson } from './names';
+import { filterRelevance, isRelevant, parseNamesJson, rationaleMentionsKeyword } from './names';
 
 const domains = (text: string) => parseNamesJson(text).map((n) => n.domain);
 
@@ -133,5 +133,75 @@ describe('parseNamesJson — edge cases', () => {
 
   test('garbage envelope shape → []', () => {
     expect(parseNamesJson('{"items":[{"name":"foundry.com"}]}')).toEqual([]);
+  });
+});
+
+describe('rationaleMentionsKeyword', () => {
+  test('returns true when rationale shares a 4-char prefix with any keyword', () => {
+    expect(rationaleMentionsKeyword('a pdf editing helper', ['pdf', 'editing', 'toolkit'])).toBe(
+      true,
+    );
+  });
+  test('case-insensitive', () => {
+    expect(rationaleMentionsKeyword('PDF EDITING ANGLE', ['pdf'])).toBe(true);
+  });
+  test('returns false when rationale is empty', () => {
+    expect(rationaleMentionsKeyword('', ['pdf'])).toBe(false);
+  });
+  test('returns false with no keywords', () => {
+    expect(rationaleMentionsKeyword('a pdf helper', [])).toBe(false);
+  });
+  test('returns false when none overlap (the coinclip case)', () => {
+    expect(
+      rationaleMentionsKeyword('a new coin clip for the coin clipping industry', [
+        'pdf',
+        'editing',
+        'toolkit',
+        'online',
+      ]),
+    ).toBe(false);
+  });
+});
+
+describe('isRelevant', () => {
+  test('passes when domain stem contains a keyword stem', () => {
+    expect(
+      isRelevant({ domain: 'pdfsmith.io', rationale: 'unrelated text here' }, ['pdf', 'editing']),
+    ).toBe(true);
+  });
+  test('passes when only rationale mentions a keyword (brandable case)', () => {
+    expect(
+      isRelevant({ domain: 'quillpress.io', rationale: 'crafted pdf workflow' }, [
+        'pdf',
+        'editing',
+      ]),
+    ).toBe(true);
+  });
+  test('drops when neither domain nor rationale touches any keyword', () => {
+    expect(
+      isRelevant(
+        { domain: 'coinclip.io', rationale: 'a new coin clip for the coin clipping industry' },
+        ['pdf', 'editing', 'toolkit', 'online'],
+      ),
+    ).toBe(false);
+  });
+  test('accepts everything when keyword list is empty', () => {
+    expect(isRelevant({ domain: 'anything.io', rationale: '' }, [])).toBe(true);
+  });
+});
+
+describe('filterRelevance', () => {
+  test('keeps on-topic, drops off-topic for "pdf editing toolkit online"', () => {
+    const candidates = [
+      { domain: 'pdfsmith.io', rationale: 'pdf-focused toolkit' },
+      { domain: 'editline.app', rationale: 'crisp online editing' },
+      { domain: 'coinclip.io', rationale: 'a new coin clip for the coin clipping industry' },
+    ];
+    const out = filterRelevance(candidates, 'pdf editing toolkit online');
+    expect(out.map((n) => n.domain)).toEqual(['pdfsmith.io', 'editline.app']);
+  });
+  test('returns input unchanged when idea has no extractable keywords', () => {
+    const candidates = [{ domain: 'anything.io', rationale: '' }];
+    expect(filterRelevance(candidates, 'a the of')).toEqual(candidates);
   });
 });
