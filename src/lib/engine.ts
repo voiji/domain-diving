@@ -37,7 +37,7 @@ export function summarizeProfile(p: DeviceProfile): string {
   if (p.hasGPU) {
     const mb = Math.round(p.gpuMaxBuffer / (1024 * 1024));
     const gpuLabel =
-      `${p.gpuVendor || ''}${p.gpuArchitecture ? ' ' + p.gpuArchitecture : ''}`.trim();
+      `${p.gpuVendor || ''}${p.gpuArchitecture ? ` ${p.gpuArchitecture}` : ''}`.trim();
     parts.push(`GPU ${gpuLabel || 'yes'} (${mb}MB)`);
   } else parts.push('no GPU');
   if (p.isMobile) parts.push('mobile');

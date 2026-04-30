@@ -49,6 +49,12 @@
       }
     }
   },
+  "html": {
+    "experimentalFullSupportEnabled": true,
+    "formatter": {
+      "indentScriptAndStyle": true
+    }
+  },
   "javascript": {
     "formatter": {
       "quoteStyle": "single",
@@ -90,7 +96,11 @@
             "useImportType": "off"
           },
           "suspicious": {
-            "noConsole": "off"
+            "noConsole": "off",
+            "noAssignInExpressions": "off"
+          },
+          "a11y": {
+            "useButtonType": "off"
           }
         }
       }

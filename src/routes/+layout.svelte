@@ -1,7 +1,7 @@
 <script lang="ts">
-import '../index.css';
+	import '../index.css';
 
-let { children } = $props();
+	let { children } = $props();
 </script>
 
 {@render children()}

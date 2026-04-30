@@ -1,18 +1,20 @@
 <script lang="ts">
-import { Clock, Trash2 } from '@lucide/svelte';
-import type { HistoryStore } from '$lib/state/history.svelte';
-import { type HistorySession, timeAgo } from '$lib/storage';
+	import { Clock, Trash2 } from '@lucide/svelte';
+	import type { HistoryStore } from '$lib/state/history.svelte';
+	import { type HistorySession, timeAgo } from '$lib/storage';
 
-interface Props {
-	history: HistoryStore;
-	onLoad: (s: HistorySession) => void;
-}
+	interface Props {
+		history: HistoryStore;
+		onLoad: (s: HistorySession) => void;
+	}
 
-let { history, onLoad }: Props = $props();
+	let { history, onLoad }: Props = $props();
 </script>
 
 <details class="mt-8">
-	<summary class="cursor-pointer font-mono text-[10px] uppercase tracking-[0.3em] text-stone-500 hover:text-stone-900 transition-colors flex items-center gap-2">
+	<summary
+		class="cursor-pointer font-mono text-[10px] uppercase tracking-[0.3em] text-stone-500 hover:text-stone-900 transition-colors flex items-center gap-2"
+	>
 		<Clock size={11} />
 		Recent searches · {history.list.length}
 	</summary>
@@ -27,7 +29,8 @@ let { history, onLoad }: Props = $props();
 				>
 					<div class="font-serif italic text-[14px] truncate">"{session.idea}"</div>
 					<div class="font-mono text-[10px] uppercase tracking-[0.2em] text-stone-400 mt-0.5">
-						{timeAgo(session.endedAt)} · {availCount} available · {session.attempts.length} tried
+						{timeAgo(session.endedAt)}
+						· {availCount} available · {session.attempts.length} tried
 					</div>
 				</button>
 				<button

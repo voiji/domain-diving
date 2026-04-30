@@ -203,7 +203,7 @@ function buildLocalPrompt(
   const tldLine =
     tlds.length === 1
       ? `TLD must be .${tlds[0]}.`
-      : `TLD must be one of: ${tlds.map((t) => '.' + t).join(', ')}.`;
+      : `TLD must be one of: ${tlds.map((t) => `.${t}`).join(', ')}.`;
   const kws = extractKeywords(idea);
   const kwLine = kws.length
     ? `Topic words: ${kws.join(', ')}. Most names should clearly relate to one — either by including it as a substring, deriving from it, or evoking the same concept. A few brandable outliers are fine if they fit the idea well.`
@@ -260,7 +260,7 @@ function buildCloudPrompt(
   const tldLine =
     tlds.length === 1
       ? `Use ONLY this TLD: .${tlds[0]}.`
-      : `Use ONLY these TLDs: ${tlds.map((t) => '.' + t).join(', ')}.`;
+      : `Use ONLY these TLDs: ${tlds.map((t) => `.${t}`).join(', ')}.`;
   const kws = extractKeywords(idea);
   const kwLine = kws.length
     ? `- Key concepts to draw from: ${kws.join(', ')}. At least half should include or evoke one.`
@@ -274,7 +274,7 @@ Brief for THIS batch: ${briefDef.brief}
 Universal rules:
 - Generate exactly 16 names that fit the brief above
 - ${tldLine}
-${kwLine ? kwLine + '\n' : ''}- 4–14 characters before the TLD
+${kwLine ? `${kwLine}\n` : ''}- 4–14 characters before the TLD
 - No hyphens, no numbers (unless genuinely creative)
 - Easy to spell
 - Avoid "Get-X", "X-ify", "X-ly", "Try-X" patterns
@@ -518,11 +518,6 @@ export function parseNamesJson(text: string): NameResult[] {
     .filter((n) => !PLACEHOLDER_STEMS.has(n.domain.split('.')[0]));
 
   if (import.meta.env?.DEV) {
-    console.info('[domain-finder] raw model output:', text);
-    console.info(
-      '[domain-finder] parsed names:',
-      out.map((n) => n.domain),
-    );
   }
   return out;
 }

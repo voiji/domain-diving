@@ -38,11 +38,7 @@ export async function checkAvailability(domain: string, signal?: AbortSignal): P
 
     const soa = await resolve(domain, 'SOA', signal);
     if (soa.Status === 3) return 'available';
-    if (
-      soa.Status === 0 &&
-      ((soa.Answer && soa.Answer.length) || (soa.Authority && soa.Authority.length))
-    )
-      return 'taken';
+    if (soa.Status === 0 && (soa.Answer?.length || soa.Authority?.length)) return 'taken';
     return 'unknown';
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') throw e;

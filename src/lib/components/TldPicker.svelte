@@ -1,20 +1,22 @@
 <script lang="ts">
-import { Loader2 } from '@lucide/svelte';
-import type { TldPicker } from '$lib/state/tld-picker.svelte';
-import { EXTRA_TLDS, TLD_PRICE_USD } from '$lib/tlds';
+	import { Loader2 } from '@lucide/svelte';
+	import type { TldPicker } from '$lib/state/tld-picker.svelte';
+	import { EXTRA_TLDS, TLD_PRICE_USD } from '$lib/tlds';
 
-interface Props {
-	tld: TldPicker;
-	disabled: boolean;
-}
+	interface Props {
+		tld: TldPicker;
+		disabled: boolean;
+	}
 
-let { tld, disabled }: Props = $props();
+	let { tld, disabled }: Props = $props();
 </script>
 
 <div class="mt-6">
 	<div class="flex items-center justify-between mb-2">
 		<span class="font-mono text-[10px] uppercase tracking-[0.3em] text-stone-500">Endings</span>
-		<div class="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.25em] text-stone-400">
+		<div
+			class="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.25em] text-stone-400"
+		>
 			<button
 				type="button"
 				onclick={() => tld.setAllowed(new Set(tld.visible))}
@@ -83,7 +85,7 @@ let { tld, disabled }: Props = $props();
 				aria-label="Add custom TLD"
 				aria-busy={tld.customChecking}
 				class="font-mono text-[11px] px-2 py-1 bg-transparent text-ink border border-dashed border-ink/30 placeholder:text-stone-400 focus:outline-none focus:border-stone-900 transition-colors w-24 disabled:opacity-50"
-			/>
+			>
 			{#if tld.customChecking}
 				<Loader2 size={12} class="animate-spin text-stone-500" aria-label="checking" />
 			{/if}

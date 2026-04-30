@@ -1,7 +1,7 @@
 <script lang="ts">
-import { ExternalLink } from '@lucide/svelte';
+	import { ExternalLink } from '@lucide/svelte';
 
-let { domain }: { domain: string } = $props();
+	let { domain }: { domain: string } = $props();
 </script>
 
 <a
