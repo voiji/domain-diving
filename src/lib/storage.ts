@@ -33,7 +33,11 @@ export function loadJson<T>(key: string, fallback: T): T {
 }
 
 export function saveJson<T>(key: string, value: T): void {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* quota / private mode */ }
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* quota / private mode */
+  }
 }
 
 export function timeAgo(ms: number): string {

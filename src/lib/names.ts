@@ -8,7 +8,7 @@
 // Public surface stays narrow: types, TARGET_AVAILABLE, keyword utilities for
 // sorting, the system-prompt string adapters need at init time, and `generateRound`.
 
-import { isLocalSelection, isCloudSelection, type Selection } from 'llm-pick';
+import { isCloudSelection, isLocalSelection, type Selection } from 'llm-pick';
 import type { DnsStatus } from './dns';
 
 export interface NameResult {
@@ -39,13 +39,79 @@ interface RoundOpts {
 // results by topical fit when the user sorts by relevance.
 // =====================================================================================
 const STOP_WORDS = new Set([
-  'a', 'an', 'the', 'and', 'or', 'but', 'of', 'for', 'to', 'in', 'on', 'at', 'with',
-  'from', 'by', 'is', 'are', 'be', 'that', 'this', 'it', 'as', 'its', 'about',
-  'into', 'than', 'then', 'so', 'some', 'any', 'no', 'not', 'we', 'you', 'your',
-  'my', 'their', 'our', 'his', 'her', 'them', 'they', 'who', 'what', 'where',
-  'when', 'why', 'how', 'which', 'while', 'where', 'have', 'has', 'had', 'do',
-  'does', 'did', 'will', 'would', 'should', 'could', 'can', 'just', 'really',
-  'very', 'such', 'like', 'also', 'over', 'under', 'before', 'after', 'between',
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'but',
+  'of',
+  'for',
+  'to',
+  'in',
+  'on',
+  'at',
+  'with',
+  'from',
+  'by',
+  'is',
+  'are',
+  'be',
+  'that',
+  'this',
+  'it',
+  'as',
+  'its',
+  'about',
+  'into',
+  'than',
+  'then',
+  'so',
+  'some',
+  'any',
+  'no',
+  'not',
+  'we',
+  'you',
+  'your',
+  'my',
+  'their',
+  'our',
+  'his',
+  'her',
+  'them',
+  'they',
+  'who',
+  'what',
+  'where',
+  'when',
+  'why',
+  'how',
+  'which',
+  'while',
+  'where',
+  'have',
+  'has',
+  'had',
+  'do',
+  'does',
+  'did',
+  'will',
+  'would',
+  'should',
+  'could',
+  'can',
+  'just',
+  'really',
+  'very',
+  'such',
+  'like',
+  'also',
+  'over',
+  'under',
+  'before',
+  'after',
+  'between',
 ]);
 
 export function extractKeywords(idea: string, max = 6): string[] {
@@ -124,13 +190,20 @@ function buildExamples(idea: string, tlds: string[], roundIdx: number): string {
 ]}`;
 }
 
-function buildLocalPrompt(idea: string, exclude: string[], count: number, tlds: string[], roundIdx: number): string {
+function buildLocalPrompt(
+  idea: string,
+  exclude: string[],
+  count: number,
+  tlds: string[],
+  roundIdx: number,
+): string {
   const excludeNote = exclude.length
     ? `\nAlready considered (do NOT repeat): ${exclude.slice(-150).join(', ')}.`
     : '';
-  const tldLine = tlds.length === 1
-    ? `TLD must be .${tlds[0]}.`
-    : `TLD must be one of: ${tlds.map((t) => '.' + t).join(', ')}.`;
+  const tldLine =
+    tlds.length === 1
+      ? `TLD must be .${tlds[0]}.`
+      : `TLD must be one of: ${tlds.map((t) => '.' + t).join(', ')}.`;
   const kws = extractKeywords(idea);
   const kwLine = kws.length
     ? `Topic words: ${kws.join(', ')}. Most names should clearly relate to one — either by including it as a substring, deriving from it, or evoking the same concept. A few brandable outliers are fine if they fit the idea well.`
@@ -151,21 +224,43 @@ ${buildExamples(idea, tlds, roundIdx)}`;
 // =====================================================================================
 // Cloud — Anthropic API. Three parallel style briefs widen the diversity per round.
 // =====================================================================================
-interface StyleBrief { key: string; brief: string }
+interface StyleBrief {
+  key: string;
+  brief: string;
+}
 
 const STYLE_BRIEFS: StyleBrief[] = [
-  { key: 'literal',   brief: 'Literal & descriptive — say what the product does. Compound real-word combos. Lean .com, .co, .app, .me. Examples: notion.so, calendly.com, plausible.io.' },
-  { key: 'brandable', brief: 'Brandable & invented — coined neologisms, portmanteaus, evocative made-up words. Sound-led; pleasing to say. Lean .com, .ai, .io. Examples: figma.com, kinto.so, zapier.com.' },
-  { key: 'punchy',    brief: 'Short & punchy / alt-TLD — 4-7 chars before TLD or creative alt-TLD use (.io .ai .so .fyi .studio .club). Memorable, sometimes domain-hack style. Examples: dub.co, cron.so, kit.co.' },
+  {
+    key: 'literal',
+    brief:
+      'Literal & descriptive — say what the product does. Compound real-word combos. Lean .com, .co, .app, .me. Examples: notion.so, calendly.com, plausible.io.',
+  },
+  {
+    key: 'brandable',
+    brief:
+      'Brandable & invented — coined neologisms, portmanteaus, evocative made-up words. Sound-led; pleasing to say. Lean .com, .ai, .io. Examples: figma.com, kinto.so, zapier.com.',
+  },
+  {
+    key: 'punchy',
+    brief:
+      'Short & punchy / alt-TLD — 4-7 chars before TLD or creative alt-TLD use (.io .ai .so .fyi .studio .club). Memorable, sometimes domain-hack style. Examples: dub.co, cron.so, kit.co.',
+  },
 ];
 
-function buildCloudPrompt(idea: string, briefDef: StyleBrief, exclude: string[], tlds: string[], roundIdx: number): string {
+function buildCloudPrompt(
+  idea: string,
+  briefDef: StyleBrief,
+  exclude: string[],
+  tlds: string[],
+  roundIdx: number,
+): string {
   const excludeNote = exclude.length
     ? `\n- Skip these (already considered): ${exclude.slice(-150).join(', ')}`
     : '';
-  const tldLine = tlds.length === 1
-    ? `Use ONLY this TLD: .${tlds[0]}.`
-    : `Use ONLY these TLDs: ${tlds.map((t) => '.' + t).join(', ')}.`;
+  const tldLine =
+    tlds.length === 1
+      ? `Use ONLY this TLD: .${tlds[0]}.`
+      : `Use ONLY these TLDs: ${tlds.map((t) => '.' + t).join(', ')}.`;
   const kws = extractKeywords(idea);
   const kwLine = kws.length
     ? `- Key concepts to draw from: ${kws.join(', ')}. At least half should include or evoke one.`
@@ -211,11 +306,19 @@ async function cloudCallOneBrief(
   });
   if (!response.ok) throw new Error(`Generation failed (${response.status})`);
   const data: { content: Array<{ type: string; text?: string }> } = await response.json();
-  const text = data.content.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
+  const text = data.content
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text ?? '')
+    .join('');
   return parseNamesJson(text).map((n) => ({ ...n, style: briefDef.key }));
 }
 
-async function cloudGenerateRound(model: string, idea: string, exclude: string[], opts: RoundOpts): Promise<NameResult[]> {
+async function cloudGenerateRound(
+  model: string,
+  idea: string,
+  exclude: string[],
+  opts: RoundOpts,
+): Promise<NameResult[]> {
   const results = await Promise.all(
     STYLE_BRIEFS.map((b) =>
       cloudCallOneBrief(idea, b, exclude, opts.tlds, opts.round, model, opts.signal).catch((e) => {
@@ -228,7 +331,10 @@ async function cloudGenerateRound(model: string, idea: string, exclude: string[]
   const pool: NameResult[] = [];
   for (const list of results) {
     for (const n of list) {
-      if (!seen.has(n.domain)) { seen.add(n.domain); pool.push(n); }
+      if (!seen.has(n.domain)) {
+        seen.add(n.domain);
+        pool.push(n);
+      }
     }
   }
   return pool;
@@ -237,7 +343,12 @@ async function cloudGenerateRound(model: string, idea: string, exclude: string[]
 // =====================================================================================
 // Local — pass the user prompt to the picked engine, parse JSON out of the response.
 // =====================================================================================
-async function localGenerateRound(sel: Selection, idea: string, exclude: string[], opts: RoundOpts): Promise<NameResult[]> {
+async function localGenerateRound(
+  sel: Selection,
+  idea: string,
+  exclude: string[],
+  opts: RoundOpts,
+): Promise<NameResult[]> {
   if (sel.kind !== 'local') throw new Error('localGenerateRound: not a local selection');
   const prompt = buildLocalPrompt(idea, exclude, 12, opts.tlds, opts.round);
   const genOpts: { signal?: AbortSignal; maxTokens?: number; temperature?: number } = {
@@ -252,7 +363,12 @@ async function localGenerateRound(sel: Selection, idea: string, exclude: string[
 // =====================================================================================
 // Top-level dispatch.
 // =====================================================================================
-export async function generateRound(sel: Selection, idea: string, exclude: string[], opts: RoundOpts): Promise<NameResult[]> {
+export async function generateRound(
+  sel: Selection,
+  idea: string,
+  exclude: string[],
+  opts: RoundOpts,
+): Promise<NameResult[]> {
   if (isLocalSelection(sel)) return localGenerateRound(sel, idea, exclude, opts);
   if (isCloudSelection(sel)) return cloudGenerateRound(sel.model, idea, exclude, opts);
   return [];
@@ -263,10 +379,32 @@ export async function generateRound(sel: Selection, idea: string, exclude: strin
 // emit malformed output (duplicate keys, unbalanced braces, plain lists).
 // =====================================================================================
 const PLACEHOLDER_STEMS = new Set([
-  'example', 'examples', 'mybrand', 'yourbrand', 'yourname', 'mydomain', 'yourdomain',
-  'brand', 'name', 'test', 'sample', 'foo', 'bar', 'baz', 'demo', 'placeholder',
-  'domain', 'mysite', 'yoursite', 'site', 'thedomain', 'quietleaf', 'thrivekit',
-  'trailmark', 'forktree', 'basenote',
+  'example',
+  'examples',
+  'mybrand',
+  'yourbrand',
+  'yourname',
+  'mydomain',
+  'yourdomain',
+  'brand',
+  'name',
+  'test',
+  'sample',
+  'foo',
+  'bar',
+  'baz',
+  'demo',
+  'placeholder',
+  'domain',
+  'mysite',
+  'yoursite',
+  'site',
+  'thedomain',
+  'quietleaf',
+  'thrivekit',
+  'trailmark',
+  'forktree',
+  'basenote',
 ]);
 
 type RawName = { domain?: string; rationale?: string };
@@ -281,13 +419,19 @@ function extractJsonBlocks(s: string): unknown[] {
   let escapeNext = false;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (escapeNext) { escapeNext = false; continue; }
+    if (escapeNext) {
+      escapeNext = false;
+      continue;
+    }
     if (inString) {
       if (c === '\\') escapeNext = true;
       else if (c === '"') inString = false;
       continue;
     }
-    if (c === '"') { inString = true; continue; }
+    if (c === '"') {
+      inString = true;
+      continue;
+    }
     if (c === '{' || c === '[') {
       if (depth === 0) start = i;
       depth++;
@@ -295,7 +439,11 @@ function extractJsonBlocks(s: string): unknown[] {
       if (depth > 0) {
         depth--;
         if (depth === 0 && start >= 0) {
-          try { blocks.push(JSON.parse(s.slice(start, i + 1))); } catch { /* skip */ }
+          try {
+            blocks.push(JSON.parse(s.slice(start, i + 1)));
+          } catch {
+            /* skip */
+          }
           start = -1;
         }
       }
@@ -312,7 +460,8 @@ function flattenBlocks(blocks: unknown[]): RawName[] {
     } else if (b && typeof b === 'object') {
       const obj = b as { names?: unknown; domain?: unknown };
       if (Array.isArray(obj.names)) {
-        for (const item of obj.names) if (item && typeof item === 'object') out.push(item as RawName);
+        for (const item of obj.names)
+          if (item && typeof item === 'object') out.push(item as RawName);
       } else if (typeof obj.domain === 'string') {
         out.push(b as RawName);
       }
@@ -338,7 +487,9 @@ function plainListExtract(s: string): RawName[] {
 }
 
 export function parseNamesJson(text: string): NameResult[] {
-  const clean = String(text || '').replace(/```json|```/gi, '').trim();
+  const clean = String(text || '')
+    .replace(/```json|```/gi, '')
+    .trim();
 
   let raw: RawName[] = flattenBlocks(extractJsonBlocks(clean));
   if (raw.length === 0) raw = regexExtractPairs(clean);
@@ -347,7 +498,9 @@ export function parseNamesJson(text: string): NameResult[] {
   const seen = new Set<string>();
   const out = raw
     .map((n) => ({
-      domain: String(n.domain ?? '').toLowerCase().trim()
+      domain: String(n.domain ?? '')
+        .toLowerCase()
+        .trim()
         .replace(/^https?:\/\//, '')
         .replace(/\/+$/, ''),
       rationale: n.rationale ?? '',
@@ -366,7 +519,10 @@ export function parseNamesJson(text: string): NameResult[] {
 
   if (import.meta.env?.DEV) {
     console.info('[domain-finder] raw model output:', text);
-    console.info('[domain-finder] parsed names:', out.map((n) => n.domain));
+    console.info(
+      '[domain-finder] parsed names:',
+      out.map((n) => n.domain),
+    );
   }
   return out;
 }

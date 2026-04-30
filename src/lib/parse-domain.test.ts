@@ -9,7 +9,10 @@ describe('parseDomainInput — exact (contains a dot)', () => {
     expect(parseDomainInput('Pdfify.IO')).toEqual({ kind: 'exact', domain: 'pdfify.io' });
   });
   test('strips https://, www., and trailing /', () => {
-    expect(parseDomainInput('https://www.pdfify.io/')).toEqual({ kind: 'exact', domain: 'pdfify.io' });
+    expect(parseDomainInput('https://www.pdfify.io/')).toEqual({
+      kind: 'exact',
+      domain: 'pdfify.io',
+    });
   });
   test('trims surrounding whitespace', () => {
     expect(parseDomainInput('  pdfify.io  ')).toEqual({ kind: 'exact', domain: 'pdfify.io' });

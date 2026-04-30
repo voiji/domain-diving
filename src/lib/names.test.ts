@@ -40,7 +40,9 @@ describe('parseNamesJson — strategy 1: balanced JSON blocks', () => {
   });
 
   test('preserves rationale text', () => {
-    const out = parseNamesJson('{"names":[{"domain":"foundry.com","rationale":"hands-on workshop vibe"}]}');
+    const out = parseNamesJson(
+      '{"names":[{"domain":"foundry.com","rationale":"hands-on workshop vibe"}]}',
+    );
     expect(out[0].rationale).toBe('hands-on workshop vibe');
   });
 });
@@ -103,7 +105,11 @@ describe('parseNamesJson — filters', () => {
   });
 
   test('rejects placeholder names the model loves to invent', () => {
-    expect(domains('{"names":[{"domain":"trailmark.com","rationale":"x"},{"domain":"basenote.io","rationale":"y"}]}')).toEqual([]);
+    expect(
+      domains(
+        '{"names":[{"domain":"trailmark.com","rationale":"x"},{"domain":"basenote.io","rationale":"y"}]}',
+      ),
+    ).toEqual([]);
   });
 
   test('rejects domains starting with a digit', () => {

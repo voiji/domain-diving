@@ -10,13 +10,16 @@ export function selectionLabel(sel: Selection | null): string {
   if (!sel) return 'Detecting…';
   if (sel.kind === 'cloud') return `${sel.model} · cloud`;
   switch (sel.adapterId) {
-    case 'prompt-api': return 'Gemini Nano · built-in';
-    case 'webllm':     return `${sel.id.split('-Instruct-')[0]} · local`;
+    case 'prompt-api':
+      return 'Gemini Nano · built-in';
+    case 'webllm':
+      return `${sel.id.split('-Instruct-')[0]} · local`;
     case 'transformers': {
       const stem = sel.id.split('/').pop() ?? sel.id;
       return `${stem} · local`;
     }
-    default: return `${sel.adapterId} · ${sel.id}`;
+    default:
+      return `${sel.adapterId} · ${sel.id}`;
   }
 }
 
@@ -33,7 +36,8 @@ export function summarizeProfile(p: DeviceProfile): string {
   if (p.deviceMemoryGB !== null) parts.push(`~${p.deviceMemoryGB}GB RAM`);
   if (p.hasGPU) {
     const mb = Math.round(p.gpuMaxBuffer / (1024 * 1024));
-    const gpuLabel = `${p.gpuVendor || ''}${p.gpuArchitecture ? ' ' + p.gpuArchitecture : ''}`.trim();
+    const gpuLabel =
+      `${p.gpuVendor || ''}${p.gpuArchitecture ? ' ' + p.gpuArchitecture : ''}`.trim();
     parts.push(`GPU ${gpuLabel || 'yes'} (${mb}MB)`);
   } else parts.push('no GPU');
   if (p.isMobile) parts.push('mobile');

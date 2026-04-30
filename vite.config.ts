@@ -1,15 +1,9 @@
-import { defineConfig } from 'vite'
-import react, { reactCompilerPreset } from '@vitejs/plugin-react'
-import babel from '@rolldown/plugin-babel'
-import tailwindcss from '@tailwindcss/vite'
+import { sveltekit } from '@sveltejs/kit/vite';
+import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
 
-// https://vite.dev/config/
 export default defineConfig({
-  plugins: [
-    react(),
-    babel({ presets: [reactCompilerPreset()] }),
-    tailwindcss(),
-  ],
+  plugins: [tailwindcss(), sveltekit()],
   // llm-pick is bun-linked; its dist contains `import('@huggingface/transformers')`
   // and `import('@mlc-ai/web-llm')`. Without these hints, Vite scans llm-pick's
   // own node_modules (which lacks the optional peer deps) and fails. Forcing
@@ -17,4 +11,4 @@ export default defineConfig({
   optimizeDeps: {
     include: ['@huggingface/transformers', '@mlc-ai/web-llm'],
   },
-})
+});
