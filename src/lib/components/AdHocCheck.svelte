@@ -1,43 +1,43 @@
 <script lang="ts">
-	// Collapsible "check a specific domain" pill + expanded form + result rows.
-	// Visual language matches the rest of the page (paper, serif headlines, mono chrome).
+// Collapsible "check a specific domain" pill + expanded form + result rows.
+// Visual language matches the rest of the page (paper, serif headlines, mono chrome).
 
-	import { onDestroy } from 'svelte';
-	import { Plus, X, Loader2, Star, Copy } from '@lucide/svelte';
-	import { AdHocCheckStore, type AdHocResult } from '$lib/state/ad-hoc-check.svelte';
-	import type { FavoritesStore } from '$lib/state/favorites.svelte';
-	import RegisterLink from './RegisterLink.svelte';
+import { Copy, Loader2, Plus, Star, X } from '@lucide/svelte';
+import { onDestroy } from 'svelte';
+import { AdHocCheckStore, type AdHocResult } from '$lib/state/ad-hoc-check.svelte';
+import type { FavoritesStore } from '$lib/state/favorites.svelte';
+import RegisterLink from './RegisterLink.svelte';
 
-	interface Props {
-		allowed: Set<string>;
-		favorites: FavoritesStore;
-		onCopy: (domain: string) => void;
-		copiedDomain: string | null;
-		disabled?: boolean;
-	}
+interface Props {
+	allowed: Set<string>;
+	favorites: FavoritesStore;
+	onCopy: (domain: string) => void;
+	copiedDomain: string | null;
+	disabled?: boolean;
+}
 
-	let { allowed, favorites, onCopy, copiedDomain, disabled = false }: Props = $props();
+let { allowed, favorites, onCopy, copiedDomain, disabled = false }: Props = $props();
 
-	const ad = new AdHocCheckStore();
-	let open = $state(false);
+const ad = new AdHocCheckStore();
+let open = $state(false);
 
-	onDestroy(() => ad.dispose());
+onDestroy(() => ad.dispose());
 
-	function submit() {
-		ad.check(allowed);
-	}
+function submit() {
+	ad.check(allowed);
+}
 
-	function close() {
-		ad.clear();
-		ad.query = '';
-		open = false;
-	}
+function close() {
+	ad.clear();
+	ad.query = '';
+	open = false;
+}
 
-	function statusChipClass(status: AdHocResult['status']): string {
-		if (status === 'available') return 'text-moss';
-		if (status === 'taken') return 'text-stone-400';
-		return '';
-	}
+function statusChipClass(status: AdHocResult['status']): string {
+	if (status === 'available') return 'text-moss';
+	if (status === 'taken') return 'text-stone-400';
+	return '';
+}
 </script>
 
 {#if !open}

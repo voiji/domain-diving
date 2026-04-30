@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { Star, X } from '@lucide/svelte';
-	import { priceFor } from '$lib/tlds';
-	import type { FavoritesStore } from '$lib/state/favorites.svelte';
+import { Star, X } from '@lucide/svelte';
+import type { FavoritesStore } from '$lib/state/favorites.svelte';
+import { priceFor } from '$lib/tlds';
 
-	interface Props {
-		favorites: FavoritesStore;
-		onCopy: (domain: string) => void;
-	}
+interface Props {
+	favorites: FavoritesStore;
+	onCopy: (domain: string) => void;
+}
 
-	let { favorites, onCopy }: Props = $props();
+let { favorites, onCopy }: Props = $props();
 </script>
 
 <details class="mt-12" open>

@@ -1,126 +1,122 @@
 <script lang="ts">
-	import { Sparkles, Loader2, RotateCcw, X, AlertTriangle } from '@lucide/svelte';
+import { AlertTriangle, Loader2, RotateCcw, Sparkles, X } from '@lucide/svelte';
+import AdHocCheck from '$lib/components/AdHocCheck.svelte';
+import CandidatesList from '$lib/components/CandidatesList.svelte';
+import EngineBadge from '$lib/components/EngineBadge.svelte';
+import FavoritesPanel from '$lib/components/FavoritesPanel.svelte';
+import HistoryPanel from '$lib/components/HistoryPanel.svelte';
+import TldPickerPanel from '$lib/components/TldPicker.svelte';
+import { TARGET_AVAILABLE } from '$lib/names';
+import { DomainSearch } from '$lib/state/domain-search.svelte';
+import { engine } from '$lib/state/engine.svelte';
+import { favorites } from '$lib/state/favorites.svelte';
+import { history } from '$lib/state/history.svelte';
+import { TldPicker } from '$lib/state/tld-picker.svelte';
+import type { HistorySession } from '$lib/storage';
 
-	import { TldPicker } from '$lib/state/tld-picker.svelte';
-	import { engine } from '$lib/state/engine.svelte';
-	import { DomainSearch } from '$lib/state/domain-search.svelte';
-	import { favorites } from '$lib/state/favorites.svelte';
-	import { history } from '$lib/state/history.svelte';
-	import { TARGET_AVAILABLE } from '$lib/names';
-	import type { HistorySession } from '$lib/storage';
+const EXAMPLE_PROMPTS = [
+	'a meditation app for new parents that times exercises to the baby nap',
+	'an indie newsletter about lesser-known European trains',
+	'a marketplace for handmade ceramic mugs from small studios',
+];
 
-	import EngineBadge from '$lib/components/EngineBadge.svelte';
-	import TldPickerPanel from '$lib/components/TldPicker.svelte';
-	import CandidatesList from '$lib/components/CandidatesList.svelte';
-	import FavoritesPanel from '$lib/components/FavoritesPanel.svelte';
-	import HistoryPanel from '$lib/components/HistoryPanel.svelte';
-	import AdHocCheck from '$lib/components/AdHocCheck.svelte';
+let idea = $state('');
+let error = $state<string | null>(null);
+let copiedDomain = $state<string | null>(null);
 
-	const EXAMPLE_PROMPTS = [
-		'a meditation app for new parents that times exercises to the baby nap',
-		'an indie newsletter about lesser-known European trains',
-		'a marketplace for handmade ceramic mugs from small studios',
-	];
+const tld = new TldPicker({ onError: (m) => (error = m) });
+const search = new DomainSearch({
+	engine,
+	getTlds: () => tld.allowed,
+	onError: (m) => (error = m),
+});
 
-	let idea = $state('');
-	let error = $state<string | null>(null);
-	let copiedDomain = $state<string | null>(null);
-
-	const tld = new TldPicker({ onError: (m) => (error = m) });
-	const search = new DomainSearch({
-		engine,
-		getTlds: () => tld.allowed,
-		onError: (m) => (error = m),
+// Save the just-finished run to history.
+let lastSavedSessionId: string | null = null;
+$effect(() => {
+	if (search.phase !== 'done' || !search.session || search.attempts.length === 0) return;
+	if (lastSavedSessionId === search.session.id) return;
+	lastSavedSessionId = search.session.id;
+	history.save({
+		id: search.session.id,
+		idea,
+		startedAt: search.session.startedAt,
+		endedAt: Date.now(),
+		attempts: search.attempts,
+		tlds: Array.from(tld.allowed),
 	});
+});
 
-	// Save the just-finished run to history.
-	let lastSavedSessionId: string | null = null;
-	$effect(() => {
-		if (search.phase !== 'done' || !search.session || search.attempts.length === 0) return;
-		if (lastSavedSessionId === search.session.id) return;
-		lastSavedSessionId = search.session.id;
-		history.save({
-			id: search.session.id,
-			idea,
-			startedAt: search.session.startedAt,
-			endedAt: Date.now(),
-			attempts: search.attempts,
-			tlds: Array.from(tld.allowed),
-		});
+function start() {
+	error = null;
+	search.start(idea.trim());
+}
+function findMore() {
+	error = null;
+	search.findMore(idea.trim());
+}
+
+function reset() {
+	search.reset();
+	idea = '';
+	error = null;
+}
+
+function loadHistorySession(s: HistorySession) {
+	search.loadSession(s);
+	idea = s.idea;
+	tld.setAllowed(new Set(s.tlds));
+	error = null;
+	if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function copy(domain: string) {
+	navigator.clipboard?.writeText(domain);
+	copiedDomain = domain;
+	setTimeout(() => {
+		if (copiedDomain === domain) copiedDomain = null;
+	}, 1400);
+}
+
+const statusLine = $derived.by((): string | null => {
+	if (engine.state === 'loading') return 'Setting up — preparing the model…';
+	if (search.phase === 'generating') {
+		return search.available.length > 0
+			? `Need a few more — generating round ${search.round}…`
+			: `Generating candidates${search.round > 1 ? ` — round ${search.round}` : '…'}`;
+	}
+	if (search.phase === 'checking') {
+		const { checked, total } = search.progress;
+		return `Checking — ${checked}/${total} this round · ${search.available.length} of ${TARGET_AVAILABLE} found`;
+	}
+	if (search.phase === 'done' && search.available.length === 0)
+		return 'Came up empty. Try a different angle, or run it again.';
+	if (search.phase === 'done' && search.available.length < TARGET_AVAILABLE)
+		return `Stopped at ${search.available.length}. Tap "find more" to keep digging.`;
+	return null;
+});
+
+const canStart = $derived(
+	idea.trim().length > 0 && engine.state !== 'detecting' && tld.allowed.size > 0,
+);
+const showReset = $derived(
+	(search.available.length > 0 || search.phase === 'done') && !search.isWorking,
+);
+const showFindMore = $derived(search.phase === 'done' && search.available.length > 0);
+const showExamples = $derived(!idea && search.attempts.length === 0 && search.phase === 'idle');
+const hasAnyContent = $derived(
+	search.available.length > 0 || favorites.list.length > 0 || history.list.length > 0,
+);
+
+$effect(() => {
+	engine.ensureSelection().then((sel) => {
+		console.log('Engine selection :', sel);
 	});
+});
 
-	function start() {
-		error = null;
-		search.start(idea.trim());
-	}
-	function findMore() {
-		error = null;
-		search.findMore(idea.trim());
-	}
-
-	function reset() {
-		search.reset();
-		idea = '';
-		error = null;
-	}
-
-	function loadHistorySession(s: HistorySession) {
-		search.loadSession(s);
-		idea = s.idea;
-		tld.setAllowed(new Set(s.tlds));
-		error = null;
-		if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
-	}
-
-	function copy(domain: string) {
-		navigator.clipboard?.writeText(domain);
-		copiedDomain = domain;
-		setTimeout(() => {
-			if (copiedDomain === domain) copiedDomain = null;
-		}, 1400);
-	}
-
-	const statusLine = $derived.by((): string | null => {
-		if (engine.state === 'loading') return 'Setting up — preparing the model…';
-		if (search.phase === 'generating') {
-			return search.available.length > 0
-				? `Need a few more — generating round ${search.round}…`
-				: `Generating candidates${search.round > 1 ? ` — round ${search.round}` : '…'}`;
-		}
-		if (search.phase === 'checking') {
-			const { checked, total } = search.progress;
-			return `Checking — ${checked}/${total} this round · ${search.available.length} of ${TARGET_AVAILABLE} found`;
-		}
-		if (search.phase === 'done' && search.available.length === 0)
-			return 'Came up empty. Try a different angle, or run it again.';
-		if (search.phase === 'done' && search.available.length < TARGET_AVAILABLE)
-			return `Stopped at ${search.available.length}. Tap "find more" to keep digging.`;
-		return null;
-	});
-
-	const canStart = $derived(
-		idea.trim().length > 0 && engine.state !== 'detecting' && tld.allowed.size > 0,
-	);
-	const showReset = $derived(
-		(search.available.length > 0 || search.phase === 'done') && !search.isWorking,
-	);
-	const showFindMore = $derived(search.phase === 'done' && search.available.length > 0);
-	const showExamples = $derived(
-		!idea && search.attempts.length === 0 && search.phase === 'idle',
-	);
-	const hasAnyContent = $derived(
-		search.available.length > 0 || favorites.list.length > 0 || history.list.length > 0,
-	);
-
-	$effect(() => {
-		engine.ensureSelection().then((sel) => {
-			console.log('Engine selection :', sel);
-		});
-	});
-
-	$effect(() => {
-		console.log({ profile: $state.snapshot(engine.deviceProfile) });
-	});
+$effect(() => {
+	console.log({ profile: $state.snapshot(engine.deviceProfile) });
+});
 </script>
 
 <div class="paper text-ink min-h-screen w-full">

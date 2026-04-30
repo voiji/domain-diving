@@ -1,56 +1,49 @@
 <script lang="ts">
-	import { Loader2, Star, Copy } from '@lucide/svelte';
-	import {
-		type AttemptRow,
-		type AttemptStatus,
-		extractKeywords,
-		relevanceScore,
-	} from '$lib/names';
-	import { tldOf, priceFor } from '$lib/tlds';
-	import type { FavoritesStore } from '$lib/state/favorites.svelte';
-	import RegisterLink from './RegisterLink.svelte';
+import { Copy, Loader2, Star } from '@lucide/svelte';
+import { type AttemptRow, type AttemptStatus, extractKeywords, relevanceScore } from '$lib/names';
+import type { FavoritesStore } from '$lib/state/favorites.svelte';
+import { priceFor, tldOf } from '$lib/tlds';
+import RegisterLink from './RegisterLink.svelte';
 
-	type SortMode = 'default' | 'relevance' | 'shortest' | 'tld';
+type SortMode = 'default' | 'relevance' | 'shortest' | 'tld';
 
-	interface Props {
-		attempts: AttemptRow[];
-		idea: string;
-		favorites: FavoritesStore;
-		onCopy: (domain: string) => void;
-		copiedDomain: string | null;
+interface Props {
+	attempts: AttemptRow[];
+	idea: string;
+	favorites: FavoritesStore;
+	onCopy: (domain: string) => void;
+	copiedDomain: string | null;
+}
+
+let { attempts, idea, favorites, onCopy, copiedDomain }: Props = $props();
+let sortMode = $state<SortMode>('default');
+
+const available = $derived(attempts.filter((a) => a.status === 'available'));
+const others = $derived(attempts.filter((a) => a.status !== 'available'));
+
+const sorted = $derived.by(() => {
+	if (sortMode === 'shortest')
+		return [...available].sort((a, b) => a.domain.length - b.domain.length);
+	if (sortMode === 'tld')
+		return [...available].sort(
+			(a, b) => tldOf(a.domain).localeCompare(tldOf(b.domain)) || a.domain.localeCompare(b.domain),
+		);
+	if (sortMode === 'relevance') {
+		const kws = extractKeywords(idea);
+		return [...available].sort(
+			(a, b) =>
+				relevanceScore(b.domain, kws) - relevanceScore(a.domain, kws) ||
+				a.domain.length - b.domain.length,
+		);
 	}
+	return available;
+});
 
-	let { attempts, idea, favorites, onCopy, copiedDomain }: Props = $props();
-	let sortMode = $state<SortMode>('default');
-
-	const available = $derived(attempts.filter((a) => a.status === 'available'));
-	const others = $derived(attempts.filter((a) => a.status !== 'available'));
-
-	const sorted = $derived.by(() => {
-		if (sortMode === 'shortest')
-			return [...available].sort((a, b) => a.domain.length - b.domain.length);
-		if (sortMode === 'tld')
-			return [...available].sort(
-				(a, b) =>
-					tldOf(a.domain).localeCompare(tldOf(b.domain)) ||
-					a.domain.localeCompare(b.domain),
-			);
-		if (sortMode === 'relevance') {
-			const kws = extractKeywords(idea);
-			return [...available].sort(
-				(a, b) =>
-					relevanceScore(b.domain, kws) - relevanceScore(a.domain, kws) ||
-					a.domain.length - b.domain.length,
-			);
-		}
-		return available;
-	});
-
-	function dotColor(status: AttemptStatus): string {
-		if (status === 'available') return 'bg-moss';
-		if (status === 'taken') return 'bg-rust';
-		return 'bg-mute';
-	}
+function dotColor(status: AttemptStatus): string {
+	if (status === 'available') return 'bg-moss';
+	if (status === 'taken') return 'bg-rust';
+	return 'bg-mute';
+}
 </script>
 
 <section>

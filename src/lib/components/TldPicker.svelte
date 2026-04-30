@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { Loader2 } from '@lucide/svelte';
-	import { EXTRA_TLDS, TLD_PRICE_USD } from '$lib/tlds';
-	import type { TldPicker } from '$lib/state/tld-picker.svelte';
+import { Loader2 } from '@lucide/svelte';
+import type { TldPicker } from '$lib/state/tld-picker.svelte';
+import { EXTRA_TLDS, TLD_PRICE_USD } from '$lib/tlds';
 
-	interface Props {
-		tld: TldPicker;
-		disabled: boolean;
-	}
+interface Props {
+	tld: TldPicker;
+	disabled: boolean;
+}
 
-	let { tld, disabled }: Props = $props();
+let { tld, disabled }: Props = $props();
 </script>
 
 <div class="mt-6">

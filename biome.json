@@ -14,6 +14,7 @@
       "**/*.mjs",
       "**/*.cjs",
       "**/*.json",
+      "**/*.svelte",
       "!**/node_modules",
       "!**/.svelte-kit",
       "!**/build",
@@ -72,6 +73,25 @@
         "rules": {
           "suspicious": { "noExplicitAny": "off" },
           "style": { "noNonNullAssertion": "off" }
+        }
+      }
+    },
+    {
+      "includes": ["**/*.svelte"],
+      "formatter": { "indentStyle": "tab" },
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedVariables": "off",
+            "noUnusedImports": "off"
+          },
+          "style": {
+            "useConst": "off",
+            "useImportType": "off"
+          },
+          "suspicious": {
+            "noConsole": "off"
+          }
         }
       }
     }

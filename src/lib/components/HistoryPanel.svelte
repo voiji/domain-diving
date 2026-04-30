@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { Clock, Trash2 } from '@lucide/svelte';
-	import { type HistorySession, timeAgo } from '$lib/storage';
-	import type { HistoryStore } from '$lib/state/history.svelte';
+import { Clock, Trash2 } from '@lucide/svelte';
+import type { HistoryStore } from '$lib/state/history.svelte';
+import { type HistorySession, timeAgo } from '$lib/storage';
 
-	interface Props {
-		history: HistoryStore;
-		onLoad: (s: HistorySession) => void;
-	}
+interface Props {
+	history: HistoryStore;
+	onLoad: (s: HistorySession) => void;
+}
 
-	let { history, onLoad }: Props = $props();
+let { history, onLoad }: Props = $props();
 </script>
 
 <details class="mt-8">

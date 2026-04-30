@@ -1,20 +1,20 @@
 <script lang="ts">
-	import { Cpu, Cloud, Zap, Loader2 } from '@lucide/svelte';
-	import type { DeviceProfile } from 'llm-pick';
-	import { type EngineState, type IconKind, summarizeProfile } from '$lib/engine';
+import { Cloud, Cpu, Loader2, Zap } from '@lucide/svelte';
+import type { DeviceProfile } from 'llm-pick';
+import { type EngineState, type IconKind, summarizeProfile } from '$lib/engine';
 
-	interface Props {
-		state: EngineState;
-		label: string;
-		icon: IconKind;
-		profile: DeviceProfile | null;
-	}
+interface Props {
+	state: EngineState;
+	label: string;
+	icon: IconKind;
+	profile: DeviceProfile | null;
+}
 
-	let { state, label, icon, profile }: Props = $props();
+let { state, label, icon, profile }: Props = $props();
 
-	const Icon = $derived(icon === 'zap' ? Zap : icon === 'cloud' ? Cloud : Cpu);
-	const dim = $derived(state === 'detecting' || state === 'pending');
-	const tooltip = $derived(profile ? `${label}\n${summarizeProfile(profile)}` : label);
+const Icon = $derived(icon === 'zap' ? Zap : icon === 'cloud' ? Cloud : Cpu);
+const dim = $derived(state === 'detecting' || state === 'pending');
+const tooltip = $derived(profile ? `${label}\n${summarizeProfile(profile)}` : label);
 </script>
 
 <span
