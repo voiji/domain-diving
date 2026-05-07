@@ -20,10 +20,15 @@
     "eval:view": "promptfoo view"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3",
+    "@browser-ai/core": "^2",
+    "@browser-ai/web-llm": "^2",
     "@huggingface/transformers": "^4.2.0",
-    "@mlc-ai/web-llm": "^0.2.82",
     "@lucide/svelte": "^0.546.0",
-    "llm-pick": "file:../../llm-pick"
+    "@mlc-ai/web-llm": "^0.2.82",
+    "ai": "^6",
+    "llm-pick": "file:../../llm-pick",
+    "smart-llm": "file:../../smart-llm"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.13",
