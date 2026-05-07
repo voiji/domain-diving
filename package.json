@@ -22,6 +22,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "^3",
     "@browser-ai/core": "^2",
+    "@browser-ai/transformers-js": "^2",
     "@browser-ai/web-llm": "^2",
     "@huggingface/transformers": "^4.2.0",
     "@lucide/svelte": "^0.546.0",

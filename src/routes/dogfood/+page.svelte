@@ -32,6 +32,7 @@
   let device = $state<AvailabilitySnapshot['device'] | null>(null);
   let cachedModels = $state<string[]>([]);
   let promptApiSupported = $state(false);
+  let transformersJsSupported = $state(false);
 
   let model: ReturnType<typeof smartRouter> | null = $state(null);
   let candidates = $state<readonly ControlCandidate[]>([]);
@@ -57,14 +58,18 @@
     for (const id of candidateIds) if (await cacheProbe.isCached(id)) cached.push(id);
     cachedModels = cached;
 
-    // @browser-ai/core's doesBrowserSupportBrowserAI is the canonical check.
-    const browserAi = await import('@browser-ai/core');
+    const [browserAi, trj] = await Promise.all([
+      import('@browser-ai/core'),
+      import('@browser-ai/transformers-js'),
+    ]);
     promptApiSupported = browserAi.doesBrowserSupportBrowserAI();
+    transformersJsSupported = trj.doesBrowserSupportTransformersJS();
 
     const availability: AvailabilitySnapshot = {
       device: dev,
       cachedModels: new Set(cached.map((s) => modelIdOrThrow(`webllm/${s}`))),
       promptApi: promptApiSupported,
+      transformersJs: transformersJsSupported,
     };
 
     rebuild(availability);
@@ -127,7 +132,7 @@
 
   <section>
     <h2>Device + cache probe</h2>
-    <pre>{JSON.stringify({ device, cachedModels, promptApiSupported }, null, 2)}</pre>
+    <pre>{JSON.stringify({ device, cachedModels, promptApiSupported, transformersJsSupported }, null, 2)}</pre>
   </section>
 
   <section>

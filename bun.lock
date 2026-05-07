@@ -7,6 +7,7 @@
       "dependencies": {
         "@ai-sdk/anthropic": "^3",
         "@browser-ai/core": "^2",
+        "@browser-ai/transformers-js": "^2",
         "@browser-ai/web-llm": "^2",
         "@huggingface/transformers": "^4.2.0",
         "@lucide/svelte": "^0.546.0",
@@ -241,6 +242,8 @@
     "@borewit/text-codec": ["@borewit/text-codec@0.2.2", "", {}, "sha512-DDaRehssg1aNrH4+2hnj1B7vnUGEjU6OIlyRdkMd0aUdIUvKXrJfXsy8LVtXAy7DRvYVluWbMspsRhz2lcW0mQ=="],
 
     "@browser-ai/core": ["@browser-ai/core@2.1.12", "", { "dependencies": { "@mediapipe/tasks-text": "^0.10.22-rc.20250304" }, "peerDependencies": { "ai": "^6.0.0" } }, "sha512-7WCcKx6J+cLvJ3egpHdnObJdeIlU6NafapvIrTiwjrHOAN8R4aYjQWcCu1N8KvBQRHW4VDVJyNIHEocAvDPoMg=="],
+
+    "@browser-ai/transformers-js": ["@browser-ai/transformers-js@2.2.2", "", { "peerDependencies": { "@huggingface/transformers": "^3.7.0 || ^4.0.0-next || ^4.0.0", "ai": "^6.0.0" } }, "sha512-NtHJZv86b57OgP5J7wYrJ5fpAj5rEIACSt/XQ8foYjyDzn4sgb6wJPQaFBdmoFaJxp9NdGFGE80Wh4KQLNfb3A=="],
 
     "@browser-ai/web-llm": ["@browser-ai/web-llm@2.1.7", "", { "peerDependencies": { "@mlc-ai/web-llm": "^0.2.79", "ai": "^6.0.0" } }, "sha512-e+3g+5PGbfDpkC1l43W8pKGEa8n7wto2igLi+yO71jZIAb4u0jwV40DH174km2L1ib3Z8pRVh41bu7mYV/uFfA=="],
 
