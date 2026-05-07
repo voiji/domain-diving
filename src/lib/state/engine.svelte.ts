@@ -127,11 +127,18 @@ export class EnginePicker {
       transformersJs: transformersJsSupported,
     };
 
-    // `apiKey: 'browser-direct'` mirrors the original llm-pick wiring — a
-    // truthy placeholder. Real cloud fan-out is handled in names.ts via
-    // generateText() against the provider client smart-llm constructed.
+    // Anthropic only joins the candidate pool when a real API key is
+    // available. Earlier llm-pick wiring used `apiKey: 'browser-direct'`
+    // as a truthy placeholder; smart-llm honestly tries to use it,
+    // surfaces fallback to cloud, then 401s. Better to skip anthropic
+    // entirely without a real key — local engines + transformers-js still
+    // serve, and the candidate list won't show false-positive cloud entries.
+    const anthropicKey =
+      typeof localStorage !== 'undefined' ? (localStorage.getItem('anthropic-api-key') ?? '') : '';
     const r = smartRouter(
-      { providers: { anthropic: 'browser-direct', local: true } },
+      anthropicKey
+        ? { providers: { anthropic: anthropicKey, local: true } }
+        : { providers: { local: true } },
       { availability },
     );
     this.model = r.model;
