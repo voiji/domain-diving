@@ -144,6 +144,39 @@ export class EnginePicker {
       r.control.status.subscribe((s) => (this.engineLoading = s === 'preparing')),
     );
 
+    // Dev-only routing diagnostics. Logs the initial candidate snapshot
+    // (with available bits + tier-derived ordering) and every reactive
+    // change after that. Combined with onUpgrade events, this is the
+    // "why did smart-llm pick X" answer until the structured pickTrace
+    // API lands upstream.
+    if (import.meta.env?.DEV) {
+      const fmtCandidates = (cs: readonly { id: string; score: number; available: boolean }[]) =>
+        cs
+          .map((c, i) => `${i + 1}. ${c.available ? '✓' : '✗'} ${c.id} (q=${c.score.toFixed(2)})`)
+          .join('\n');
+      console.info('[smart-llm] availability', {
+        device: dev,
+        cachedModels: cached,
+        promptApi: promptApiSupported,
+        transformersJs: transformersJsSupported,
+      });
+      console.info('[smart-llm] initial candidates\n' + fmtCandidates(r.control.candidates.get()));
+      console.info('[smart-llm] initial current', r.control.current.get());
+      this.unsubscribers.push(
+        r.control.candidates.subscribe((cs) =>
+          console.info('[smart-llm] candidates updated\n' + fmtCandidates(cs)),
+        ),
+        r.control.current.subscribe((cur) => console.info('[smart-llm] current →', cur)),
+        r.control.status.subscribe((s) => console.info('[smart-llm] status →', s)),
+        r.control.progress.subscribe((p) =>
+          p === null
+            ? console.info('[smart-llm] progress idle')
+            : console.info(`[smart-llm] progress ${Math.round(p * 100)}%`),
+        ),
+        r.control.onUpgrade(({ from, to }) => console.info(`[smart-llm] upgrade ${from} → ${to}`)),
+      );
+    }
+
     if (this.currentSel && isLocalSelection(this.currentSel)) {
       this.currentSel.engine.warm?.().catch(() => {});
     }
