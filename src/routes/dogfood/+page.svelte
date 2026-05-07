@@ -92,7 +92,7 @@
 			r.control.current.subscribe((c) => (current = c)),
 			r.control.progress.subscribe((p) => (progress = p)),
 			r.control.status.subscribe((s) => (status = s)),
-			r.control.onUpgrade((e) => (upgrades = [...upgrades, e])),
+			r.control.on('upgrade', (e) => (upgrades = [...upgrades, e])),
 		);
 	}
 

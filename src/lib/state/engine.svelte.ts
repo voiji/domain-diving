@@ -180,7 +180,14 @@ export class EnginePicker {
             ? console.info('[smart-llm] progress idle')
             : console.info(`[smart-llm] progress ${Math.round(p * 100)}%`),
         ),
-        r.control.onUpgrade(({ from, to }) => console.info(`[smart-llm] upgrade ${from} → ${to}`)),
+        r.control.on('upgrade', ({ from, to }) =>
+          console.info(`[smart-llm] upgrade ${from} → ${to}`),
+        ),
+        r.control.on('attempt', ({ id, ok, error }) =>
+          console.info(
+            `[smart-llm] attempt ${id} ${ok ? '✓' : `✗ ${error instanceof Error ? error.message : ''}`}`,
+          ),
+        ),
       );
     }
 

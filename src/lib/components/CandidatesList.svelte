@@ -2,6 +2,7 @@
 	import { Copy, Loader2, Star } from '@lucide/svelte';
 	import { type AttemptRow, type AttemptStatus, extractKeywords, relevanceScore } from '$lib/names';
 	import type { FavoritesStore } from '$lib/state/favorites.svelte';
+	import { rerankerState } from '$lib/state/reranker.svelte';
 	import { priceFor, tldOf } from '$lib/tlds';
 	import RegisterLink from './RegisterLink.svelte';
 
@@ -103,6 +104,19 @@
 						>
 							~${price}/yr
 						</span>
+					{/if}
+					{#if rerankerState.enabled}
+						{@const cosine = rerankerState.cosineFor(row.domain)}
+						{#if cosine !== null}
+							<span
+								class="font-mono text-[10px] tracking-[0.15em] shrink-0"
+								class:text-moss={cosine >= rerankerState.threshold}
+								class:text-stone-400={cosine < rerankerState.threshold}
+								title="cosine similarity (idea vs stem+rationale)"
+							>
+								cos {cosine.toFixed(2)}
+							</span>
+						{/if}
 					{/if}
 					{#if row.rationale}
 						<p

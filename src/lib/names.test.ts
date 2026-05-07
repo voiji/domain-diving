@@ -266,6 +266,18 @@ describe('isRelevant', () => {
   test('accepts everything when keyword list is empty', () => {
     expect(isRelevant({ domain: 'anything.io', rationale: '' }, [])).toBe(true);
   });
+  // Portmanteau: pdkit elides the `f` from "pdf" but is clearly PDF-related.
+  // Strict substring probe ("pdf" not in "pdkit") drops it; subsequence-with-
+  // tolerance keeps it because p,d appear in order.
+  test('keeps portmanteau where keyword letters appear in order with one missing', () => {
+    expect(
+      isRelevant({ domain: 'pdkit.io', rationale: 'compact document tools' }, [
+        'edit',
+        'pdf',
+        'app',
+      ]),
+    ).toBe(true);
+  });
 });
 
 describe('filterRelevance', () => {
@@ -281,5 +293,13 @@ describe('filterRelevance', () => {
   test('returns input unchanged when idea has no extractable keywords', () => {
     const candidates = [{ domain: 'anything.io', rationale: '' }];
     expect(filterRelevance(candidates, 'a the of')).toEqual(candidates);
+  });
+  test('keeps pdkit.io for "edit pdf app" via subsequence tolerance', () => {
+    const candidates = [
+      { domain: 'pdkit.io', rationale: 'compact document tools' },
+      { domain: 'coinclip.io', rationale: 'a new coin clip for the coin clipping industry' },
+    ];
+    const out = filterRelevance(candidates, 'edit pdf app');
+    expect(out.map((n) => n.domain)).toEqual(['pdkit.io']);
   });
 });

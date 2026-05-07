@@ -7,10 +7,12 @@
 	import HistoryPanel from '$lib/components/HistoryPanel.svelte';
 	import TldPickerPanel from '$lib/components/TldPicker.svelte';
 	import { TARGET_AVAILABLE } from '$lib/names';
+	import { RERANKER_MODELS, type RerankerModelId } from '$lib/reranker';
 	import { DomainSearch } from '$lib/state/domain-search.svelte';
 	import { engine } from '$lib/state/engine.svelte';
 	import { favorites } from '$lib/state/favorites.svelte';
 	import { history } from '$lib/state/history.svelte';
+	import { rerankerState } from '$lib/state/reranker.svelte';
 	import { TldPicker } from '$lib/state/tld-picker.svelte';
 	import type { HistorySession } from '$lib/storage';
 
@@ -135,6 +137,53 @@
 					profile={engine.deviceProfile}
 				/>
 			</div>
+			{#if import.meta.env.DEV}
+				<div
+					class="flex flex-wrap items-center gap-3 mb-5 px-3 py-2 border border-dashed border-ink/20 font-mono text-[10px] uppercase tracking-[0.2em] text-stone-500"
+				>
+					<span class="text-stone-400">dev · reranker</span>
+					<label class="inline-flex items-center gap-1.5 cursor-pointer">
+						<input type="checkbox" bind:checked={rerankerState.enabled} class="cursor-pointer">
+						{rerankerState.enabled ? 'on' : 'off'}
+					</label>
+					<select
+						bind:value={rerankerState.modelId}
+						disabled={!rerankerState.enabled}
+						class="bg-transparent border-b border-stone-400 font-mono text-[10px] uppercase tracking-[0.15em] focus:outline-none cursor-pointer pr-1 disabled:opacity-50"
+					>
+						{#each RERANKER_MODELS as m (m)}
+							<option value={m}>{m.split('/').pop()}</option>
+						{/each}
+					</select>
+					<label class="inline-flex items-center gap-1.5">
+						thr
+						<input
+							type="number"
+							min="0"
+							max="1"
+							step="0.05"
+							bind:value={rerankerState.threshold}
+							disabled={!rerankerState.enabled}
+							class="w-14 bg-transparent border-b border-stone-400 font-mono text-[10px] focus:outline-none disabled:opacity-50"
+						>
+					</label>
+					{#if rerankerState.loading}
+						<span class="text-stone-400">loading…</span>
+					{/if}
+					{#if rerankerState.rounds.length > 0}
+						{@const totals = rerankerState.rounds.reduce(
+							(acc, r) => ({
+								agree: acc.agree + r.agreement,
+								disagree: acc.disagree + r.disagreement,
+							}),
+							{ agree: 0, disagree: 0 },
+						)}
+						<span class="text-stone-400 normal-case">
+							agree {totals.agree} · disagree {totals.disagree}
+						</span>
+					{/if}
+				</div>
+			{/if}
 			<h1 class="font-serif font-[350] text-5xl md:text-7xl leading-[0.95] tracking-tight">
 				Names you<br>
 				<em class="italic font-light">can actually buy.</em>

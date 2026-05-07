@@ -152,9 +152,27 @@ export function rationaleMentionsKeyword(rationale: string, keywords: string[]):
   return false;
 }
 
-// Topic-relevance gate. A candidate passes if EITHER the domain stem OR the
-// rationale references a topic keyword. With no keywords (very generic input),
-// we accept everything — no signal to filter on.
+// Letters-of `keyword` appear inside `stem` in order, allowing one missing
+// letter for short keywords (≤7 chars) and one extra per 4 letters beyond.
+// Catches portmanteaus that elide a letter (`pdkit` for `pdf` drops the `f`)
+// without flooding back single-letter coincidences (`coinclip` for `pdf`
+// matches only one letter in order).
+export function hasSubsequenceMatch(stem: string, keyword: string): boolean {
+  if (!keyword) return false;
+  const allowed = Math.max(1, Math.floor(keyword.length / 4));
+  let ptr = 0;
+  for (const ch of stem) {
+    if (ch === keyword[ptr]) ptr++;
+    if (ptr === keyword.length) return true;
+  }
+  return keyword.length - ptr <= allowed;
+}
+
+// Topic-relevance gate. A candidate passes if ANY of:
+//   - domain stem literally contains a keyword probe (relevanceScore > 0), or
+//   - keyword letters appear as a tolerant subsequence in the stem (portmanteau), or
+//   - the rationale text references a keyword probe.
+// With no keywords (very generic input), accept everything — no signal to filter on.
 //
 // This is the bar between "creative & on-topic" (e.g. brandable name with a
 // rationale that ties back to the idea) and "hallucination" (e.g. coinclip.io
@@ -162,6 +180,8 @@ export function rationaleMentionsKeyword(rationale: string, keywords: string[]):
 export function isRelevant(n: NameResult, keywords: string[]): boolean {
   if (keywords.length === 0) return true;
   if (relevanceScore(n.domain, keywords) > 0) return true;
+  const stem = n.domain.split('.')[0].toLowerCase();
+  if (keywords.some((k) => hasSubsequenceMatch(stem, k))) return true;
   return rationaleMentionsKeyword(n.rationale, keywords);
 }
 
@@ -530,33 +550,46 @@ async function localGenerateRound(
 // =====================================================================================
 // Top-level dispatch.
 // =====================================================================================
+export async function generateRoundRaw(
+  sel: Selection,
+  idea: string,
+  exclude: string[],
+  opts: RoundOpts,
+): Promise<NameResult[]> {
+  if (isLocalSelection(sel)) return localGenerateRound(sel, idea, exclude, opts);
+  if (isCloudSelection(sel)) return cloudGenerateRound(sel.providerModel, idea, exclude, opts);
+  return [];
+}
+
+// Topic-relevance gate. Tiny models hallucinate off-topic candidates
+// (e.g. coinclip.io for "pdf editing toolkit"); the gate is cheap and pushes
+// that pain off the generator.
+//
+// Bypassed once we're on the divergent track (boost > 0): those prompts
+// intentionally pull names from outside the topic vocabulary (celestial,
+// foreign roots, oblique metaphors) and would otherwise be gutted by a
+// stem-overlap check that's tuned for literal naming.
+export function applyTopicGate(
+  raw: NameResult[],
+  idea: string,
+  creativityBoost: number,
+): NameResult[] {
+  const filtered = creativityBoost > 0 ? raw : filterRelevance(raw, idea);
+  if (import.meta.env?.DEV && filtered.length < raw.length) {
+    const dropped = raw.filter((n) => !filtered.includes(n)).map((n) => n.domain);
+    console.info('[domain-finder] dropped off-topic:', dropped);
+  }
+  return filtered;
+}
+
 export async function generateRound(
   sel: Selection,
   idea: string,
   exclude: string[],
   opts: RoundOpts,
 ): Promise<NameResult[]> {
-  let raw: NameResult[] = [];
-  if (isLocalSelection(sel)) raw = await localGenerateRound(sel, idea, exclude, opts);
-  else if (isCloudSelection(sel))
-    raw = await cloudGenerateRound(sel.providerModel, idea, exclude, opts);
-  else return [];
-
-  // Topic-relevance gate. Tiny models hallucinate off-topic candidates
-  // (e.g. coinclip.io for "pdf editing toolkit"); the gate is cheap and
-  // pushes that pain off the generator.
-  //
-  // We bypass the gate once we're on the divergent track (boost > 0): those
-  // prompts intentionally pull names from outside the topic vocabulary
-  // (celestial, foreign roots, oblique metaphors) and would otherwise be
-  // gutted by a stem-overlap check that's tuned for literal naming.
-  const boost = opts.creativityBoost ?? 0;
-  const filtered = boost > 0 ? raw : filterRelevance(raw, idea);
-  if (import.meta.env?.DEV && filtered.length < raw.length) {
-    const dropped = raw.filter((n) => !filtered.includes(n)).map((n) => n.domain);
-    console.info('[domain-finder] dropped off-topic:', dropped);
-  }
-  return filtered;
+  const raw = await generateRoundRaw(sel, idea, exclude, opts);
+  return applyTopicGate(raw, idea, opts.creativityBoost ?? 0);
 }
 
 // =====================================================================================

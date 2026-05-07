@@ -11,11 +11,20 @@
 // AbortController for in-flight fetches.
 
 import { checkAvailability } from '../dns';
-import { type AttemptRow, generateRound, type NameResult, TARGET_AVAILABLE } from '../names';
+import {
+  type AttemptRow,
+  applyTopicGate,
+  generateRound,
+  generateRoundRaw,
+  type NameResult,
+  TARGET_AVAILABLE,
+} from '../names';
 import type { Selection } from '../picker';
+import { loadReranker } from '../reranker';
 import type { HistorySession } from '../storage';
 import { tldOf } from '../tlds';
 import type { EnginePicker } from './engine.svelte';
+import { type CompareRow, rerankerState } from './reranker.svelte';
 
 export type Phase = 'idle' | 'generating' | 'checking' | 'done';
 
@@ -90,12 +99,15 @@ export class DomainSearch {
     this.round += 1;
 
     const exclude = Array.from(this.seen);
-    const pool = await generateRound(sel, idea, exclude, {
-      tlds,
-      round: roundIdx,
-      signal,
-      creativityBoost,
-    });
+    const useReranker = rerankerState.enabled;
+    const pool = useReranker
+      ? await this.runRerankedRound(sel, idea, exclude, {
+          tlds,
+          round: roundIdx,
+          signal,
+          creativityBoost,
+        })
+      : await generateRound(sel, idea, exclude, { tlds, round: roundIdx, signal, creativityBoost });
     if (this.cancelled) return { fresh: 0, found: 0 };
 
     const allowed = this.getTlds();
@@ -140,6 +152,74 @@ export class DomainSearch {
       }),
     );
     return { fresh: fresh.length, found: foundThisBatch };
+  };
+
+  // Dev-only A/B path: generate raw, run both gates (stem/rationale + embeddings
+  // reranker), log + record disagreements, return the reranker-filtered pool.
+  // Reranker is the gate of record when this path is taken.
+  private runRerankedRound = async (
+    sel: Selection,
+    idea: string,
+    exclude: string[],
+    opts: {
+      tlds: string[];
+      round: number;
+      signal: AbortSignal;
+      creativityBoost: number;
+    },
+  ): Promise<NameResult[]> => {
+    const raw = await generateRoundRaw(sel, idea, exclude, opts);
+    if (raw.length === 0) return raw;
+
+    const gateKept = applyTopicGate(raw, idea, opts.creativityBoost);
+    const gateKeptSet = new Set(gateKept.map((n) => n.domain));
+
+    let scored: { domain: string; cosine: number; keep: boolean }[];
+    try {
+      rerankerState.loading = true;
+      const reranker = await loadReranker(rerankerState.modelId);
+      scored = await reranker.scoreCandidates(idea, raw, rerankerState.threshold, opts.signal);
+    } catch (e) {
+      console.warn('[reranker] failed, falling back to gate', e);
+      return gateKept;
+    } finally {
+      rerankerState.loading = false;
+    }
+
+    const scoreByDomain = new Map(scored.map((s) => [s.domain, s]));
+    const rows: CompareRow[] = raw.map((n) => {
+      const s = scoreByDomain.get(n.domain);
+      return {
+        domain: n.domain,
+        rationale: n.rationale,
+        gateKept: gateKeptSet.has(n.domain),
+        rerankerKept: s?.keep ?? false,
+        cosine: s?.cosine ?? 0,
+      };
+    });
+    const agreement = rows.filter((r) => r.gateKept === r.rerankerKept).length;
+    rerankerState.pushRound({
+      round: opts.round,
+      rows,
+      agreement,
+      disagreement: rows.length - agreement,
+    });
+    if (import.meta.env?.DEV) {
+      console.info(
+        '[reranker] round',
+        opts.round,
+        rows.map((r) => ({
+          domain: r.domain,
+          gate: r.gateKept ? 'keep' : 'DROP',
+          rerank: r.rerankerKept ? 'keep' : 'DROP',
+          cosine: r.cosine.toFixed(3),
+          disagree: r.gateKept !== r.rerankerKept,
+        })),
+      );
+    }
+
+    const keptDomains = new Set(rows.filter((r) => r.rerankerKept).map((r) => r.domain));
+    return raw.filter((n) => keptDomains.has(n.domain));
   };
 
   private runLoop = async (
@@ -194,6 +274,7 @@ export class DomainSearch {
     this.attempts = [];
     this.round = 0;
     this.roundIdx = 0;
+    rerankerState.reset();
     const now = Date.now();
     this.session = { id: `s-${now}`, startedAt: now };
     const sel = await this.engine.ensureSelection();
@@ -238,6 +319,7 @@ export class DomainSearch {
     this.roundIdx = 0;
     this.seen = new Set();
     this.session = null;
+    rerankerState.reset();
   };
 
   loadSession = (s: HistorySession): void => {
