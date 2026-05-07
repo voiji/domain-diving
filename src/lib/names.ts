@@ -32,6 +32,8 @@ interface RoundOpts {
   tlds: string[];
   round: number;
   signal?: AbortSignal;
+  /** 0 = normal. >0 means earlier rounds went dry; diverge harder each step. */
+  creativityBoost?: number;
 }
 
 // =====================================================================================
@@ -200,6 +202,20 @@ const STYLE_LEANS = [
   'tool/instrument metaphors related to the topic itself (no random nature/safari/animal angles)',
 ];
 
+// Used when prior rounds keep repeating themselves. Pulls the prompt outside
+// the usual lean rotation toward more oblique, sound-led, or cross-domain
+// territory so the model has somewhere new to go.
+const DIVERGENT_LEANS = [
+  'abstract metaphor from another domain: borrow vocabulary from architecture, music, weather, geology, or cartography that captures the FEEL of the topic without using its literal words',
+  "foreign-language root: a short word from Latin, Greek, Japanese, or Nordic languages whose meaning resonates with the idea (don't explain the language — just use the sound)",
+  'two-syllable invented sounds: phonetically pleasing made-up words ending in vowels (-a, -o, -i, -u). No topic keyword required; the rationale carries the link to the idea',
+  'unexpected verb-object combo: pair an action verb from outside the topic with a concrete noun whose juxtaposition evokes the idea',
+  'alliterative pairs: two short words sharing a starting consonant cluster that gesture at the topic obliquely',
+  'celestial / mythological: constellations, mythological figures, or natural phenomena whose mood matches the topic',
+  'craft-tradition vocabulary: words from bookbinding, blacksmithing, ceramics, weaving, or letterpress that lend a tactile feel',
+  'minimal one-word coinage: a single invented 5–8 letter word that LOOKS like it could mean something — no compounding',
+];
+
 // =====================================================================================
 // Local model tiering — same prompt won't survive a 1B and a 7B model. Tiny
 // models drop count + drop style leans (can't follow abstract direction);
@@ -261,16 +277,47 @@ function buildExamples(idea: string, tlds: string[], roundIdx: number): string {
 ]}`;
 }
 
+// Used in divergent mode. The default few-shot anchors examples to the user's
+// keywords ("{keyword}{suffix}"), and small models cargo-cult that pattern —
+// which is why divergent prompts kept producing the same on-topic names that
+// were already in the seen set. These keyword-free brandables give the model
+// nothing to copy back to the topic.
+const BRANDABLE_EXAMPLE_PAIRS: Array<[string, string]> = [
+  ['kintsu', 'pavora'],
+  ['lumara', 'verba'],
+  ['fjorde', 'kanto'],
+  ['noria', 'opaline'],
+  ['cindra', 'malve'],
+  ['asterin', 'sereno'],
+  ['velara', 'kosmin'],
+  ['mirador', 'ondara'],
+];
+
+function buildBrandableExamples(tlds: string[], roundIdx: number): string {
+  const tld1 = tlds[0] ?? 'com';
+  const tld2 = tlds.find((t) => t !== tld1) ?? tld1;
+  const [s1, s2] = BRANDABLE_EXAMPLE_PAIRS[roundIdx % BRANDABLE_EXAMPLE_PAIRS.length];
+  return `{"names":[
+  {"domain":"${s1}.${tld1}","rationale":"short brandable invented mark"},
+  {"domain":"${s2}.${tld2}","rationale":"crisp coinage easy to say"}
+]}`;
+}
+
 export function buildLocalPrompt(
   idea: string,
   exclude: string[],
   tlds: string[],
   roundIdx: number,
   tier: LocalTier = 'mid',
+  creativityBoost = 0,
 ): string {
   const cfg = TIER_CONFIG[tier];
+  // Trim the exclude list hard once we're in divergence mode: a 150-name "do
+  // not repeat" block bloats the prompt and dominates the model's attention.
+  // The seen-set on the receive side still rejects any actual duplicates.
+  const excludeLimit = creativityBoost > 0 ? 40 : 150;
   const excludeNote = exclude.length
-    ? `\nAlready considered (do NOT repeat): ${exclude.slice(-150).join(', ')}.`
+    ? `\nAlready considered (do NOT repeat): ${exclude.slice(-excludeLimit).join(', ')}.`
     : '';
   const tldLine =
     tlds.length === 1
@@ -278,20 +325,39 @@ export function buildLocalPrompt(
       : `TLD must be one of: ${tlds.map((t) => `.${t}`).join(', ')}.`;
   const kws = extractKeywords(idea);
   const kwLine = kws.length
-    ? `Topic words: ${kws.join(', ')}. Most names should clearly relate to one — either by including it as a substring, deriving from it, or evoking the same concept. A few brandable outliers are fine if they fit the idea well.`
+    ? creativityBoost > 0
+      ? `Topic words for context only: ${kws.join(', ')}. Names this round should NOT contain these words verbatim — instead let the rationale carry the link to the idea.`
+      : `Topic words: ${kws.join(', ')}. Most names should clearly relate to one — either by including it as a substring, deriving from it, or evoking the same concept. A few brandable outliers are fine if they fit the idea well.`
     : '';
-  const leanIdx = cfg.pinnedLeanIndex ?? roundIdx % STYLE_LEANS.length;
-  const lean = STYLE_LEANS[leanIdx];
+  // When the loop is dry, swap into DIVERGENT_LEANS — but tiny models stay
+  // pinned (they can't follow abstract direction). The boost-based rotation
+  // ensures successive dry rounds land on different leans.
+  const useDivergent = creativityBoost > 0 && cfg.pinnedLeanIndex === undefined;
+  const lean = useDivergent
+    ? DIVERGENT_LEANS[(roundIdx + creativityBoost) % DIVERGENT_LEANS.length]
+    : STYLE_LEANS[cfg.pinnedLeanIndex ?? roundIdx % STYLE_LEANS.length];
+  const divergeNote =
+    creativityBoost > 0
+      ? `\nPrior rounds repeated themselves — take a sharply different angle this time. Drop the obvious word pairs and let the names feel a little weird.`
+      : '';
   return `Generate ${cfg.count} domain names for: "${idea}".
 
 ${kwLine}
 ${tldLine}
-This round, lean toward: ${lean}.
+This round, lean toward: ${lean}.${divergeNote}
 Each name: 4-14 lowercase letters before the TLD. No hyphens, no digits.
 For each name, the rationale must be a 4–8 word phrase that explains how THAT specific name fits THIS specific idea — not a generic "X angle, descriptive" template.${excludeNote}
 
 Respond with ONE JSON object only, no markdown, no commentary, no extra text. Same shape — produce ${cfg.count} entries grounded in the idea above:
-${buildExamples(idea, tlds, roundIdx)}`;
+${
+  // Tiny models cargo-cult the few-shot verbatim (rationale and all), so
+  // brandable placeholders surface as garbage candidates. Keep them on the
+  // keyword-anchored example track even under boost — it'll mostly produce
+  // duplicates we filter, but at least nothing nonsensical reaches the user.
+  creativityBoost > 0 && cfg.pinnedLeanIndex === undefined
+    ? buildBrandableExamples(tlds, roundIdx + creativityBoost)
+    : buildExamples(idea, tlds, roundIdx + creativityBoost)
+}`;
 }
 
 // =====================================================================================
@@ -326,9 +392,11 @@ export function buildCloudPrompt(
   exclude: string[],
   tlds: string[],
   roundIdx: number,
+  creativityBoost = 0,
 ): string {
+  const excludeLimit = creativityBoost > 0 ? 40 : 150;
   const excludeNote = exclude.length
-    ? `\n- Skip these (already considered): ${exclude.slice(-150).join(', ')}`
+    ? `\n- Skip these (already considered): ${exclude.slice(-excludeLimit).join(', ')}`
     : '';
   const tldLine =
     tlds.length === 1
@@ -336,13 +404,23 @@ export function buildCloudPrompt(
       : `Use ONLY these TLDs: ${tlds.map((t) => `.${t}`).join(', ')}.`;
   const kws = extractKeywords(idea);
   const kwLine = kws.length
-    ? `- Key concepts to draw from: ${kws.join(', ')}. At least half should include or evoke one.`
+    ? creativityBoost > 0
+      ? `- Topic words for context only: ${kws.join(', ')}. Avoid using them verbatim in the name — let the rationale carry the link to the idea.`
+      : `- Key concepts to draw from: ${kws.join(', ')}. At least half should include or evoke one.`
+    : '';
+  // Layer a divergent lean on top of the brief when prior rounds dried up.
+  const divergent =
+    creativityBoost > 0
+      ? DIVERGENT_LEANS[(roundIdx + creativityBoost) % DIVERGENT_LEANS.length]
+      : null;
+  const divergeBlock = divergent
+    ? `\n\nPrior rounds repeated themselves. Layer this divergence on top of the brief: ${divergent}. Drop the obvious word pairs and produce names that feel meaningfully different from typical SaaS naming.`
     : '';
   return `You generate domain names for a business or product.
 
 The idea: "${idea}"
 
-Brief for THIS batch: ${briefDef.brief}
+Brief for THIS batch: ${briefDef.brief}${divergeBlock}
 
 Universal rules:
 - Generate exactly 16 names that fit the brief above
@@ -354,7 +432,11 @@ ${kwLine ? `${kwLine}\n` : ''}- 4–14 characters before the TLD
 - All lowercase${excludeNote}
 
 Respond with ONLY valid JSON, no markdown fences, no preamble. Use the same shape:
-${buildExamples(idea, tlds, roundIdx)}`;
+${
+  creativityBoost > 0
+    ? buildBrandableExamples(tlds, roundIdx + creativityBoost)
+    : buildExamples(idea, tlds, roundIdx + creativityBoost)
+}`;
 }
 
 async function cloudCallOneBrief(
@@ -364,9 +446,10 @@ async function cloudCallOneBrief(
   tlds: string[],
   roundIdx: number,
   model: string,
+  creativityBoost: number,
   signal?: AbortSignal,
 ): Promise<NameResult[]> {
-  const prompt = buildCloudPrompt(idea, briefDef, exclude, tlds, roundIdx);
+  const prompt = buildCloudPrompt(idea, briefDef, exclude, tlds, roundIdx, creativityBoost);
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -392,12 +475,15 @@ async function cloudGenerateRound(
   exclude: string[],
   opts: RoundOpts,
 ): Promise<NameResult[]> {
+  const boost = opts.creativityBoost ?? 0;
   const results = await Promise.all(
     STYLE_BRIEFS.map((b) =>
-      cloudCallOneBrief(idea, b, exclude, opts.tlds, opts.round, model, opts.signal).catch((e) => {
-        if (e instanceof Error && e.name === 'AbortError') throw e;
-        return [];
-      }),
+      cloudCallOneBrief(idea, b, exclude, opts.tlds, opts.round, model, boost, opts.signal).catch(
+        (e) => {
+          if (e instanceof Error && e.name === 'AbortError') throw e;
+          return [];
+        },
+      ),
     ),
   );
   const seen = new Set<string>();
@@ -425,10 +511,18 @@ async function localGenerateRound(
   if (sel.kind !== 'local') throw new Error('localGenerateRound: not a local selection');
   const tier = tierFromSelection(sel);
   const cfg = TIER_CONFIG[tier];
-  const prompt = buildLocalPrompt(idea, exclude, opts.tlds, opts.round, tier);
+  const boost = opts.creativityBoost ?? 0;
+  const prompt = buildLocalPrompt(idea, exclude, opts.tlds, opts.round, tier, boost);
+  // Temperature ramp: +0.05 per dry round, capped low — past ~+0.10 small
+  // models start producing tokens that don't parse and spend a lot of decode
+  // budget doing it.
+  const tempBump = Math.min(boost * 0.05, 0.1);
+  // Cap output length when divergent. Less rambling = faster failure when
+  // the round is going to be dry anyway, and the count we ask for is small.
+  const maxTokens = boost > 0 ? Math.min(cfg.maxTokens, 700) : cfg.maxTokens;
   const genOpts: { signal?: AbortSignal; maxTokens?: number; temperature?: number } = {
-    maxTokens: cfg.maxTokens,
-    temperature: cfg.temperature,
+    maxTokens,
+    temperature: Math.min(cfg.temperature + tempBump, 1),
   };
   if (opts.signal !== undefined) genOpts.signal = opts.signal;
   const text = await sel.engine.generate(prompt, genOpts);
@@ -452,7 +546,13 @@ export async function generateRound(
   // Topic-relevance gate. Tiny models hallucinate off-topic candidates
   // (e.g. coinclip.io for "pdf editing toolkit"); the gate is cheap and
   // pushes that pain off the generator.
-  const filtered = filterRelevance(raw, idea);
+  //
+  // We bypass the gate once we're on the divergent track (boost > 0): those
+  // prompts intentionally pull names from outside the topic vocabulary
+  // (celestial, foreign roots, oblique metaphors) and would otherwise be
+  // gutted by a stem-overlap check that's tuned for literal naming.
+  const boost = opts.creativityBoost ?? 0;
+  const filtered = boost > 0 ? raw : filterRelevance(raw, idea);
   if (import.meta.env?.DEV && filtered.length < raw.length) {
     const dropped = raw.filter((n) => !filtered.includes(n)).map((n) => n.domain);
     console.info('[domain-finder] dropped off-topic:', dropped);
@@ -491,6 +591,34 @@ const PLACEHOLDER_STEMS = new Set([
   'trailmark',
   'forktree',
   'basenote',
+  // Brandable few-shot stems used in divergent prompts. Tiny models copy them
+  // verbatim from the example block — drop those before they reach the user.
+  'kintsu',
+  'pavora',
+  'lumara',
+  'verba',
+  'fjorde',
+  'kanto',
+  'noria',
+  'opaline',
+  'cindra',
+  'malve',
+  'asterin',
+  'sereno',
+  'velara',
+  'kosmin',
+  'mirador',
+  'ondara',
+]);
+
+// Rationales we use in few-shot examples — if the model copies one verbatim,
+// the name pairs it with is a copy too (or a near-copy with a fresh stem).
+// Drop those rows: the rationale is meaningless to the user.
+const PLACEHOLDER_RATIONALES = new Set([
+  'short brandable invented mark',
+  'crisp coinage easy to say',
+  'focused entry point for your topic',
+  'distinct identity for the idea',
 ]);
 
 type RawName = { domain?: string; rationale?: string };
@@ -646,7 +774,8 @@ function shapeFilter(raw: RawName[]): NameResult[] {
       const stem = n.domain.split('.')[0];
       return stem.length >= 4 && stem.length <= 14;
     })
-    .filter((n) => !PLACEHOLDER_STEMS.has(n.domain.split('.')[0]));
+    .filter((n) => !PLACEHOLDER_STEMS.has(n.domain.split('.')[0]))
+    .filter((n) => !PLACEHOLDER_RATIONALES.has(n.rationale.trim().toLowerCase()));
 }
 
 export function parseNamesJson(text: string): NameResult[] {

@@ -2,10 +2,10 @@
 // generate again" loop, plus the surrounding lifecycle (start, cancel, reset,
 // reopen-from-history). Split into two layers:
 //
-//   runOneBatch:     one round = pick selection-appropriate prompt, generate
-//                    candidates, DNS-check the fresh ones, mark each row.
-//   runUntilFilled:  call runOneBatch until TARGET_AVAILABLE found, MAX_ROUNDS
-//                    reached, or MAX_DRY consecutive empty rounds.
+//   runOneBatch: one round = pick selection-appropriate prompt, generate
+//                candidates, DNS-check the fresh ones, mark each row.
+//   runLoop:     call runOneBatch until a caller-supplied stop predicate is
+//                satisfied, capped by MAX_ROUNDS and MAX_DRY.
 //
 // Cancellation flows through both: a flag for sync checkpoints + an
 // AbortController for in-flight fetches.
@@ -31,7 +31,17 @@ export interface DomainSearchOpts {
 }
 
 const MAX_ROUNDS = 15;
-const MAX_DRY = 6;
+// Each dry round runs a slow, divergent prompt — past 3 dry in a row the
+// generator's clearly out of new material on this idea, and waiting for a
+// 4th or 5th round to confirm just costs the user time.
+const MAX_DRY = 3;
+const FIND_MORE_BATCH = 20;
+
+interface LoopState {
+  totalFresh: number;
+  totalFound: number;
+  rounds: number;
+}
 
 export class DomainSearch {
   attempts = $state<AttemptRow[]>([]);
@@ -65,6 +75,7 @@ export class DomainSearch {
     sel: Selection,
     idea: string,
     signal: AbortSignal,
+    creativityBoost = 0,
   ): Promise<{ fresh: number; found: number }> => {
     this.phase = 'generating';
     this.progress = { checked: 0, total: 0 };
@@ -79,14 +90,28 @@ export class DomainSearch {
     this.round += 1;
 
     const exclude = Array.from(this.seen);
-    const pool = await generateRound(sel, idea, exclude, { tlds, round: roundIdx, signal });
+    const pool = await generateRound(sel, idea, exclude, {
+      tlds,
+      round: roundIdx,
+      signal,
+      creativityBoost,
+    });
     if (this.cancelled) return { fresh: 0, found: 0 };
 
     const allowed = this.getTlds();
-    const fresh = pool
-      .filter((n) => allowed.has(tldOf(n.domain)))
-      .filter((n) => !this.seen.has(n.domain));
+    const tldOk = pool.filter((n) => allowed.has(tldOf(n.domain)));
+    const fresh = tldOk.filter((n) => !this.seen.has(n.domain));
     for (const n of fresh) this.seen.add(n.domain);
+    if (import.meta.env?.DEV) {
+      console.info('[domain-search] round', roundIdx, {
+        boost: creativityBoost,
+        pool: pool.length,
+        tldRejected: pool.length - tldOk.length,
+        seenRejected: tldOk.length - fresh.length,
+        fresh: fresh.length,
+        sample: pool.slice(0, 5).map((n) => n.domain),
+      });
+    }
     if (fresh.length === 0) return { fresh: 0, found: 0 };
 
     this.progress = { checked: 0, total: fresh.length };
@@ -117,21 +142,30 @@ export class DomainSearch {
     return { fresh: fresh.length, found: foundThisBatch };
   };
 
-  private runUntilFilled = async (sel: Selection, idea: string): Promise<void> => {
+  private runLoop = async (
+    sel: Selection,
+    idea: string,
+    shouldContinue: (state: LoopState) => boolean,
+    initialBoost = 0,
+  ): Promise<void> => {
     this.cancelled = false;
     this.abort = new AbortController();
     const signal = this.abort.signal;
 
-    let totalFound = 0;
+    const state: LoopState = { totalFresh: 0, totalFound: 0, rounds: 0 };
     let consecutiveDry = 0;
-    let roundsThisRun = 0;
 
     try {
-      while (!this.cancelled && totalFound < TARGET_AVAILABLE && roundsThisRun < MAX_ROUNDS) {
-        const { fresh, found } = await this.runOneBatch(sel, idea, signal);
+      while (!this.cancelled && state.rounds < MAX_ROUNDS && shouldContinue(state)) {
+        // initialBoost = where this caller is starting (e.g. find-more on a
+        // loaded session begins partway up the divergence ramp). Each dry
+        // round adds another notch on top, until we bail at MAX_DRY.
+        const boost = initialBoost + consecutiveDry;
+        const { fresh, found } = await this.runOneBatch(sel, idea, signal, boost);
         if (this.cancelled) break;
-        roundsThisRun++;
-        totalFound += found;
+        state.rounds++;
+        state.totalFresh += fresh;
+        state.totalFound += found;
         if (fresh === 0) {
           if (++consecutiveDry >= MAX_DRY) {
             this.onError(
@@ -170,30 +204,24 @@ export class DomainSearch {
     }
     // engine.isWarming is sourced from picker.engineLoading — flips on
     // automatically when the first generate() is in flight, off after.
-    this.runUntilFilled(sel, idea);
+    this.runLoop(sel, idea, (s) => s.totalFound < TARGET_AVAILABLE);
   };
 
   findMore = async (idea: string): Promise<void> => {
     if (!idea || this.isWorking) return;
     this.onError(null);
-    this.cancelled = false;
-    this.abort = new AbortController();
     const sel = await this.engine.ensureSelection();
     if (!sel) {
       this.onError('No engine available — install a model or configure a cloud key.');
       this.phase = 'idle';
       return;
     }
-    try {
-      await this.runOneBatch(sel, idea, this.abort.signal);
-    } catch (e) {
-      if (!(e instanceof Error && e.name === 'AbortError')) {
-        const msg = e instanceof Error ? e.message : '';
-        this.onError(msg || 'Something went wrong. Try again?');
-      }
-    } finally {
-      this.phase = 'done';
-    }
+    // Find-more always starts past the easy-name phase — push the prompt
+    // toward divergence from round one, scaled by how many names we've
+    // already chewed through. Without this, loaded sessions re-enter the
+    // exact prompt that produced the earlier batch and get back duplicates.
+    const initialBoost = Math.min(1 + Math.floor(this.seen.size / 30), 3);
+    await this.runLoop(sel, idea, (s) => s.totalFresh < FIND_MORE_BATCH, initialBoost);
   };
 
   cancel = (): void => {
@@ -218,6 +246,10 @@ export class DomainSearch {
     this.seen = new Set(s.attempts.map((a) => a.domain));
     this.session = { id: s.id, startedAt: s.startedAt };
     this.round = 0;
+    // Skip ahead in the prompt rotation by the rough number of rounds the
+    // original session ran, so a follow-up find-more doesn't restart from
+    // the same prompt that already produced these names.
+    this.roundIdx = Math.floor(s.attempts.length / 16) + 1;
     this.phase = 'done';
     this.progress = { checked: 0, total: 0 };
   };
