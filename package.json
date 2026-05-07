@@ -28,7 +28,6 @@
     "@lucide/svelte": "^0.546.0",
     "@mlc-ai/web-llm": "^0.2.82",
     "ai": "^6",
-    "llm-pick": "file:../../llm-pick",
     "smart-llm": "file:../../smart-llm"
   },
   "devDependencies": {

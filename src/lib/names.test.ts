@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { Selection } from 'llm-pick';
 import {
   filterRelevance,
   isRelevant,
@@ -7,6 +6,7 @@ import {
   rationaleMentionsKeyword,
   tierFromSelection,
 } from './names';
+import type { Selection } from './picker';
 
 const domains = (text: string) => parseNamesJson(text).map((n) => n.domain);
 

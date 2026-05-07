@@ -8,8 +8,8 @@
 // Public surface stays narrow: types, TARGET_AVAILABLE, keyword utilities for
 // sorting, the system-prompt string adapters need at init time, and `generateRound`.
 
-import { isCloudSelection, isLocalSelection, type Selection } from 'llm-pick';
 import type { DnsStatus } from './dns';
+import { isCloudSelection, isLocalSelection, type Selection } from './picker';
 
 export interface NameResult {
   domain: string;
@@ -445,32 +445,23 @@ async function cloudCallOneBrief(
   exclude: string[],
   tlds: string[],
   roundIdx: number,
-  model: string,
+  providerModel: import('@ai-sdk/provider').LanguageModelV3,
   creativityBoost: number,
   signal?: AbortSignal,
 ): Promise<NameResult[]> {
   const prompt = buildCloudPrompt(idea, briefDef, exclude, tlds, roundIdx, creativityBoost);
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      max_tokens: 1200,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-    signal,
+  const { generateText } = await import('ai');
+  const result = await generateText({
+    model: providerModel,
+    prompt,
+    maxOutputTokens: 1200,
+    ...(signal !== undefined && { abortSignal: signal }),
   });
-  if (!response.ok) throw new Error(`Generation failed (${response.status})`);
-  const data: { content: Array<{ type: string; text?: string }> } = await response.json();
-  const text = data.content
-    .filter((b) => b.type === 'text')
-    .map((b) => b.text ?? '')
-    .join('');
-  return parseNamesJson(text).map((n) => ({ ...n, style: briefDef.key }));
+  return parseNamesJson(result.text).map((n) => ({ ...n, style: briefDef.key }));
 }
 
 async function cloudGenerateRound(
-  model: string,
+  providerModel: import('@ai-sdk/provider').LanguageModelV3,
   idea: string,
   exclude: string[],
   opts: RoundOpts,
@@ -478,12 +469,19 @@ async function cloudGenerateRound(
   const boost = opts.creativityBoost ?? 0;
   const results = await Promise.all(
     STYLE_BRIEFS.map((b) =>
-      cloudCallOneBrief(idea, b, exclude, opts.tlds, opts.round, model, boost, opts.signal).catch(
-        (e) => {
-          if (e instanceof Error && e.name === 'AbortError') throw e;
-          return [];
-        },
-      ),
+      cloudCallOneBrief(
+        idea,
+        b,
+        exclude,
+        opts.tlds,
+        opts.round,
+        providerModel,
+        boost,
+        opts.signal,
+      ).catch((e) => {
+        if (e instanceof Error && e.name === 'AbortError') throw e;
+        return [];
+      }),
     ),
   );
   const seen = new Set<string>();
@@ -540,7 +538,8 @@ export async function generateRound(
 ): Promise<NameResult[]> {
   let raw: NameResult[] = [];
   if (isLocalSelection(sel)) raw = await localGenerateRound(sel, idea, exclude, opts);
-  else if (isCloudSelection(sel)) raw = await cloudGenerateRound(sel.model, idea, exclude, opts);
+  else if (isCloudSelection(sel))
+    raw = await cloudGenerateRound(sel.providerModel, idea, exclude, opts);
   else return [];
 
   // Topic-relevance gate. Tiny models hallucinate off-topic candidates

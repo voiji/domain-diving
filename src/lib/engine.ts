@@ -1,7 +1,7 @@
 // Display helpers for the picker's Selection + DeviceProfile.
 // Pure formatting — no React, no llm-pick mutation.
 
-import type { DeviceProfile, Selection } from 'llm-pick';
+import type { DeviceProfile, Selection } from './picker';
 
 export type IconKind = 'cpu' | 'cloud' | 'zap';
 export type EngineState = 'detecting' | 'pending' | 'loading' | 'ready';

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Cloud, Cpu, Loader2, Zap } from '@lucide/svelte';
-	import type { DeviceProfile } from 'llm-pick';
 	import { type EngineState, type IconKind, summarizeProfile } from '$lib/engine';
+	import type { DeviceProfile } from '$lib/picker';
 
 	interface Props {
 		state: EngineState;

@@ -10,9 +10,9 @@
 // Cancellation flows through both: a flag for sync checkpoints + an
 // AbortController for in-flight fetches.
 
-import type { Selection } from 'llm-pick';
 import { checkAvailability } from '../dns';
 import { type AttemptRow, generateRound, type NameResult, TARGET_AVAILABLE } from '../names';
+import type { Selection } from '../picker';
 import type { HistorySession } from '../storage';
 import { tldOf } from '../tlds';
 import type { EnginePicker } from './engine.svelte';

@@ -1,122 +1,190 @@
-// llm-pick wrapper — exposes the module-scoped picker's reactive state plus
-// the progressive-upgrade machinery: cloud serves the first request while
-// local warms in background, then `availableSelection` flips to local once
-// the engine is ready and subsequent calls cost nothing.
+// smart-llm-backed picker. Wraps smart-llm's `{ model, control }` into a
+// Selection-shaped object that names.ts and the surrounding state code
+// expect (the original llm-pick contract).
+//
+// Lifecycle:
+//   1. Construct → kick off async probe (device caps + cache + prompt-api +
+//      transformers-js support). Stay in 'detecting' state until the probe
+//      resolves.
+//   2. Build smartRouter with the resolved availability snapshot. Subscribe
+//      to control.current → re-derive the wrapped Selection.
+//   3. control.status flips to 'preparing' → engineLoading goes true while
+//      the chosen webllm target downloads in the background; flips back to
+//      'ready' on prep complete (with control.current swapping to the
+//      newly-cached entry, firing 'upgrade').
 
-import { type DeviceProfile, isLocalSelection, type Selection, tiers as t } from 'llm-pick';
-import { anthropicAdapter } from 'llm-pick/adapters/anthropic';
-import { promptApiAdapter } from 'llm-pick/adapters/prompt-api';
-import { transformersAdapter } from 'llm-pick/adapters/transformers';
-import { webllmAdapter } from 'llm-pick/adapters/webllm';
-import { pickerStore } from 'llm-pick/svelte';
+import { generateText } from 'ai';
+import {
+  type AvailabilitySnapshot,
+  type Control,
+  createCacheProbe,
+  modelIdOrThrow,
+  probeDevice,
+  smartRouter,
+} from 'smart-llm';
 import { browser } from '$app/environment';
 import { type EngineState, type IconKind, selectionIcon, selectionLabel } from '../engine';
 import { LOCAL_SYSTEM } from '../names';
+import { type DeviceProfile, isLocalSelection, type LocalEngine, type Selection } from '../picker';
 
-// One picker for the lifetime of the page. Created lazily so SSR-import
-// passes don't try to construct it.
-const store = browser
-  ? pickerStore({
-      adapters: [
-        promptApiAdapter({ systemPrompt: LOCAL_SYSTEM }),
-        webllmAdapter({ systemPrompt: LOCAL_SYSTEM }),
-        transformersAdapter({ systemPrompt: LOCAL_SYSTEM }),
-        // Cloud is metadata-only here; the actual fetch lives in `lib/names.ts`.
-        // `apiKey` only needs to be truthy for `isAvailable` to return true.
-        anthropicAdapter({ apiKey: 'browser-direct' }),
-      ],
-      profile: {
-        tiers: [
-          t.adapter('prompt-api'), // tier 0: zero-download in-browser model
-          t.cached, // tier 1: anything already on disk
-          t.local, // tier 2: local needing first-time download
-          t.cloud, // tier 3: cloud fallback
-        ],
-        // `prioritize: 'quality'` so we surface the largest viable model that
-        // still passes adapter-level fit filters (webllm filters by gpuMaxBuffer,
-        // transformers by WASM/GPU caps). With `'fit'` the picker fell back to
-        // tiebreaking on tiny quality differences, picking the smallest survivor.
-        soft: { prioritize: 'quality' as const, preferAlreadyCached: true },
-      },
-      // Skip the default Worker-based CPU bench — Vite has trouble serving the
-      // worker file with the right MIME type. Hardcoded heuristics are accurate
-      // enough for ranking; we re-enable the real bench once on npm.
-      benchRunner: {
-        network: async () => 10,
-        cpu: async () => 1500,
-        gpu: async () => 80,
-      },
-    })
-  : null;
+// Canonical webllm catalog ids the route is willing to use. Mirrors
+// smart-llm's bundled catalog; we list them here so the cache probe knows
+// which ones to ask about.
+const WEBLLM_CANDIDATES = [
+  'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+  'Llama-3.2-3B-Instruct-q4f16_1-MLC',
+  'Llama-3.1-8B-Instruct-q4f16_1-MLC-1k',
+] as const;
+
+interface NavigatorWithExtras {
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+  connection?: { saveData?: boolean; effectiveType?: string; downlink?: number };
+  storage?: { estimate?: () => Promise<{ quota?: number }> };
+}
+
+// Augment smart-llm's bare DeviceCapabilities with the fields the rest of
+// domain-checker's UI was consuming from llm-pick's richer profile.
+function readNavigatorExtras(): {
+  cores: number;
+  deviceMemoryGB: number | null;
+  isMobile: boolean;
+  saveData: boolean;
+  effectiveType: string;
+  downlinkMbps: number;
+} {
+  if (typeof navigator === 'undefined') {
+    return {
+      cores: 1,
+      deviceMemoryGB: null,
+      isMobile: false,
+      saveData: false,
+      effectiveType: '4g',
+      downlinkMbps: 10,
+    };
+  }
+  const nav = navigator as Navigator & NavigatorWithExtras;
+  return {
+    cores: nav.hardwareConcurrency ?? 4,
+    deviceMemoryGB: nav.deviceMemory ?? null,
+    isMobile: /Mobi|Android|iPhone|iPad|iPod/i.test(nav.userAgent),
+    saveData: nav.connection?.saveData ?? false,
+    effectiveType: nav.connection?.effectiveType ?? '4g',
+    downlinkMbps: nav.connection?.downlink ?? 10,
+  };
+}
 
 export class EnginePicker {
   deviceProfile = $state<DeviceProfile | null>(null);
-  private selection = $state<Selection | null>(null);
-  private availableSelection = $state<Selection | null>(null);
+  private currentSel = $state<Selection | null>(null);
   private engineLoading = $state(false);
+  private booted = $state(false);
+  private model: import('@ai-sdk/provider').LanguageModelV3 | null = null;
+  private control: Control | null = null;
   private unsubscribers: Array<() => void> = [];
 
   constructor() {
-    if (!store) return;
+    if (!browser) return;
+    void this.boot();
+  }
+
+  private async boot(): Promise<void> {
+    const dev = await probeDevice();
+    const cacheProbe = createCacheProbe();
+    const cached: string[] = [];
+    for (const id of WEBLLM_CANDIDATES) if (await cacheProbe.isCached(id)) cached.push(id);
+
+    const [browserAi, trj] = await Promise.all([
+      import('@browser-ai/core'),
+      import('@browser-ai/transformers-js'),
+    ]);
+    const promptApiSupported = browserAi.doesBrowserSupportBrowserAI();
+    const transformersJsSupported = trj.doesBrowserSupportTransformersJS();
+
+    const extras = readNavigatorExtras();
+    let storageQuotaGB: number | null = null;
+    try {
+      const est = await (navigator as Navigator & NavigatorWithExtras).storage?.estimate?.();
+      if (est?.quota) storageQuotaGB = est.quota / 1e9;
+    } catch {
+      /* ignore */
+    }
+
+    this.deviceProfile = {
+      ...extras,
+      hasGPU: dev.hasGPU,
+      gpuMaxBuffer: dev.gpuMaxBuffer,
+      gpuVendor: '',
+      gpuArchitecture: '',
+      storageQuotaGB,
+      promptApiStatus: promptApiSupported ? 'available' : null,
+    };
+
+    const availability: AvailabilitySnapshot = {
+      device: dev,
+      cachedModels: new Set(cached.map((s) => modelIdOrThrow(`webllm/${s}`))),
+      promptApi: promptApiSupported,
+      transformersJs: transformersJsSupported,
+    };
+
+    // `apiKey: 'browser-direct'` mirrors the original llm-pick wiring — a
+    // truthy placeholder. Real cloud fan-out is handled in names.ts via
+    // generateText() against the provider client smart-llm constructed.
+    const r = smartRouter(
+      { providers: { anthropic: 'browser-direct', local: true } },
+      { availability },
+    );
+    this.model = r.model;
+    this.control = r.control;
+    this.booted = true;
+    this.refreshSelection();
 
     this.unsubscribers.push(
-      store.selection.subscribe((v) => (this.selection = v)),
-      store.availableSelection.subscribe((v) => (this.availableSelection = v)),
-      store.deviceProfile.subscribe((v) => (this.deviceProfile = v)),
-      store.engineLoading.subscribe((v) => (this.engineLoading = v)),
+      r.control.current.subscribe(() => this.refreshSelection()),
+      r.control.status.subscribe((s) => (this.engineLoading = s === 'preparing')),
     );
 
-    $effect.root(() => {
-      // Hard-bail to cloud on save-data, very slow networks, or tiny RAM.
-      $effect(() => {
-        const p = this.deviceProfile;
-        if (!p || !store) return;
-        const cloudOnly =
-          p.saveData ||
-          p.effectiveType === 'slow-2g' ||
-          p.effectiveType === '2g' ||
-          (p.deviceMemoryGB !== null && p.deviceMemoryGB < 2);
-        if (cloudOnly) {
-          store.picker.update({
-            hard: {
-              excludeFamilies: [
-                'llama',
-                'qwen',
-                'phi',
-                'gemma',
-                'smollm',
-                'deepseek',
-                'mistral',
-                'gemini',
-              ],
-            },
-          });
-        }
-      });
+    if (this.currentSel && isLocalSelection(this.currentSel)) {
+      this.currentSel.engine.warm?.().catch(() => {});
+    }
+  }
 
-      // Background warm: when the picker promotes a local engine to top-rank,
-      // start its first-load eagerly so future calls don't pay the wait. Errors
-      // are swallowed — `availableSelection` will simply stay on cloud.
-      $effect(() => {
-        if (this.selection && isLocalSelection(this.selection)) {
-          this.selection.engine.warm?.().catch(() => {});
-        }
-      });
-    });
+  private refreshSelection(): void {
+    if (!this.control || !this.model) return;
+    const cur = this.control.current.get();
+    const adapterId = cur.provider;
+    if (cur.local) {
+      const localEngine: LocalEngine = {
+        generate: makeGenerator(this.model, LOCAL_SYSTEM),
+        // Smart-llm handles prep automatically on the first call, so warm()
+        // is a no-op here. Keeping the hook for compatibility with the
+        // existing `engine.warm()` call sites.
+        warm: () => Promise.resolve(),
+      };
+      this.currentSel = { kind: 'local', id: cur.id, adapterId, engine: localEngine };
+    } else {
+      this.currentSel = {
+        kind: 'cloud',
+        id: cur.id,
+        adapterId,
+        model: cur.id.split('/').slice(1).join('/'),
+        providerModel: this.model,
+      };
+    }
   }
 
   get state(): EngineState {
-    if (this.availableSelection === null && this.selection === null) return 'detecting';
-    if (this.availableSelection === null && this.engineLoading) return 'loading';
-    return 'ready';
+    if (!this.booted) return 'detecting';
+    if (this.engineLoading) return 'loading';
+    return this.currentSel ? 'ready' : 'pending';
   }
 
   get label(): string {
-    return selectionLabel(this.availableSelection ?? this.selection);
+    return selectionLabel(this.currentSel);
   }
 
   get icon(): IconKind {
-    return selectionIcon(this.availableSelection ?? this.selection);
+    return selectionIcon(this.currentSel);
   }
 
   get isWarming(): boolean {
@@ -124,16 +192,29 @@ export class EnginePicker {
   }
 
   ensureSelection = async (): Promise<Selection | null> => {
-    if (!store) return null;
-    if (this.availableSelection) return this.availableSelection;
-    if (this.selection) return this.selection;
-    return store.picker.pickOnce({ wait: 'fresh' });
+    return this.currentSel;
   };
 
   dispose = (): void => {
     for (const u of this.unsubscribers) u();
     this.unsubscribers = [];
-    store?.destroy();
+  };
+}
+
+function makeGenerator(
+  model: import('@ai-sdk/provider').LanguageModelV3,
+  systemPrompt: string,
+): LocalEngine['generate'] {
+  return async (prompt, opts = {}) => {
+    const result = await generateText({
+      model,
+      system: systemPrompt,
+      prompt,
+      ...(opts.maxTokens !== undefined && { maxOutputTokens: opts.maxTokens }),
+      ...(opts.temperature !== undefined && { temperature: opts.temperature }),
+      ...(opts.signal !== undefined && { abortSignal: opts.signal }),
+    });
+    return result.text;
   };
 }
 
