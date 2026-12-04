@@ -6,7 +6,7 @@
 //   1. Construct → kick off async probe (device caps + cache + prompt-api +
 //      transformers-js support). Stay in 'detecting' state until the probe
 //      resolves.
-//   2. Build smartRouter with the resolved availability snapshot. Subscribe
+//   2. Build aiRouter with the resolved availability snapshot. Subscribe
 //      to control.current → re-derive the wrapped Selection.
 //   3. control.status flips to 'preparing' → engineLoading goes true while
 //      the chosen webllm target downloads in the background; flips back to
@@ -16,25 +16,79 @@
 import { generateText } from 'ai';
 import {
   type AvailabilitySnapshot,
+  aiRouter,
   type Control,
-  createCacheProbe,
   modelIdOrThrow,
-  probeDevice,
-  smartRouter,
-} from 'smart-llm';
+  probeBrowser,
+} from 'ai-router';
+import { buildRegistry } from 'ai-router/registry';
 import { browser } from '$app/environment';
 import { type EngineState, type IconKind, selectionIcon, selectionLabel } from '../engine';
 import { LOCAL_SYSTEM } from '../names';
 import { type DeviceProfile, isLocalSelection, type LocalEngine, type Selection } from '../picker';
 
-// Canonical webllm catalog ids the route is willing to use. Mirrors
-// smart-llm's bundled catalog; we list them here so the cache probe knows
-// which ones to ask about.
-const WEBLLM_CANDIDATES = [
-  'Llama-3.2-1B-Instruct-q4f16_1-MLC',
-  'Llama-3.2-3B-Instruct-q4f16_1-MLC',
-  'Llama-3.1-8B-Instruct-q4f16_1-MLC-1k',
-] as const;
+// transformers-js cache probe — smart-llm's own isCached for transformers-js
+// checks the *base* model id (e.g. meta-llama/Llama-3.2-1B-Instruct), but
+// transformers.js fetches from the catalog repo (e.g. onnx-community/...),
+// so we probe the fetch URL directly. Driven from the smart-llm registry so
+// any model upstream adds becomes probable automatically — no mirrored list
+// to drift out of sync.
+const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
+
+function allTransformersIds(): readonly string[] {
+  const registry = buildRegistry(['transformers-js']);
+  return (registry.byProvider.get('transformers-js') ?? []).map((e) => e.id);
+}
+
+async function isTransformersCached(catalogId: string): Promise<boolean> {
+  if (typeof caches === 'undefined') return false;
+  // catalogId is the full registry id, e.g. "transformers-js/onnx-community/…".
+  // Strip the provider prefix to get the HF repo path that ends up in
+  // Cache API entries.
+  const hfPath = catalogId.slice('transformers-js/'.length);
+  try {
+    const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
+    const keys = await cache.keys();
+    return keys.some((req) => req.url.includes(hfPath));
+  } catch {
+    return false;
+  }
+}
+
+// `doesBrowserSupportTransformersJS()` returns true on Safari (it just checks
+// for WebGPU or WebAssembly), but Safari's per-tab memory budget reliably
+// OOMs partway through loading the 1B+ chat models in our catalog
+// (`RangeError: Out of memory` thrown async during `_initializeModel`).
+// Smart-llm has no graceful recovery — the unhandled rejection escapes the
+// request flow and leaves the engine in a half-initialized state.
+//
+// Block transformers-js generation on Safari outright. The reranker uses a
+// 25 MB MiniLM separately; that fits and stays enabled.
+function isSafari(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  // Excludes Chrome/Chromium-based browsers (which also have "Safari" in UA)
+  // and the iOS Chrome/Firefox variants (Crios/Fxios) which run on WebKit
+  // but inherit Safari's memory ceiling.
+  return /Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR/.test(ua);
+}
+
+// Firefox `Response` constructor caps ArrayBuffer body at 2 GB
+// (Mozilla bug 1467809). transformers.js `storeCachedResource` wraps
+// model weights in `new Response(arrayBuffer)` before `cache.put()` —
+// throws synchronously for any model file >2 GB (Llama-3.2-1B fp16
+// onnx_data, Qwen2.5-1.5B, larger). Smart-llm's prep target downloads
+// the highest-quality uncached local entry in the background, which on
+// Firefox routinely picks a >2 GB transformers-js entry and crashes
+// the load.
+//
+// Block transformers-js generation on Firefox; webllm + cloud cover it.
+function isFirefox(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  // Excludes iOS Firefox (Fxios) — runs on WebKit, not Gecko, no Cache
+  // API 2 GB cap. Already covered by the Safari block anyway.
+  return /Firefox/.test(navigator.userAgent) && !/Fxios/.test(navigator.userAgent);
+}
 
 interface NavigatorWithExtras {
   hardwareConcurrency?: number;
@@ -89,17 +143,24 @@ export class EnginePicker {
   }
 
   private async boot(): Promise<void> {
-    const dev = await probeDevice();
-    const cacheProbe = createCacheProbe();
-    const cached: string[] = [];
-    for (const id of WEBLLM_CANDIDATES) if (await cacheProbe.isCached(id)) cached.push(id);
-
-    const [browserAi, trj] = await Promise.all([
-      import('@browser-ai/core'),
-      import('@browser-ai/transformers-js'),
+    // probeBrowser() drives the webllm cache probe from ai-router's full
+    // registry by default — every webllm entry upstream ships gets probed
+    // automatically. We layer a transformers-js cache probe on top because
+    // ai-router's own transformers-js probe checks the wrong id (see
+    // isTransformersCached).
+    const [snapshot, transformersHits] = await Promise.all([
+      probeBrowser(),
+      Promise.all(
+        allTransformersIds().map(async (id) => ({ id, cached: await isTransformersCached(id) })),
+      ),
     ]);
-    const promptApiSupported = browserAi.doesBrowserSupportBrowserAI();
-    const transformersJsSupported = trj.doesBrowserSupportTransformersJS();
+    const cachedTransformers = transformersHits.filter((h) => h.cached).map((h) => h.id);
+
+    // See isSafari() / isFirefox() comments — block transformers-js generation
+    // on browsers where the loader reliably crashes for our catalog sizes
+    // regardless of what smart-llm's support probe reports.
+    const transformersJsSupported =
+      (snapshot.transformersJs ?? false) && !isSafari() && !isFirefox();
 
     const extras = readNavigatorExtras();
     let storageQuotaGB: number | null = null;
@@ -112,18 +173,20 @@ export class EnginePicker {
 
     this.deviceProfile = {
       ...extras,
-      hasGPU: dev.hasGPU,
-      gpuMaxBuffer: dev.gpuMaxBuffer,
+      hasGPU: snapshot.device.hasGPU,
+      gpuMaxBuffer: snapshot.device.gpuMaxBuffer,
       gpuVendor: '',
       gpuArchitecture: '',
       storageQuotaGB,
-      promptApiStatus: promptApiSupported ? 'available' : null,
+      promptApiStatus: snapshot.promptApi ? 'available' : null,
     };
 
     const availability: AvailabilitySnapshot = {
-      device: dev,
-      cachedModels: new Set(cached.map((s) => modelIdOrThrow(`webllm/${s}`))),
-      promptApi: promptApiSupported,
+      ...snapshot,
+      cachedModels: new Set([
+        ...snapshot.cachedModels,
+        ...cachedTransformers.map((id) => modelIdOrThrow(id)),
+      ]),
       transformersJs: transformersJsSupported,
     };
 
@@ -135,7 +198,7 @@ export class EnginePicker {
     // serve, and the candidate list won't show false-positive cloud entries.
     const anthropicKey =
       typeof localStorage !== 'undefined' ? (localStorage.getItem('anthropic-api-key') ?? '') : '';
-    const r = smartRouter(
+    const r = aiRouter(
       anthropicKey
         ? { providers: { anthropic: anthropicKey, local: true } }
         : { providers: { local: true } },
@@ -161,13 +224,27 @@ export class EnginePicker {
         cs
           .map((c, i) => `${i + 1}. ${c.available ? '✓' : '✗'} ${c.id} (q=${c.score.toFixed(2)})`)
           .join('\n');
+      const cachedWebllm = [...snapshot.cachedModels]
+        .filter((id) => id.startsWith('webllm/'))
+        .map((id) => id.slice('webllm/'.length));
       console.info('[smart-llm] availability', {
-        device: dev,
-        cachedModels: cached,
-        promptApi: promptApiSupported,
+        device: snapshot.device,
+        tabBudgetMB: snapshot.device.tabBudgetMB,
+        memoryGB: snapshot.device.memoryGB,
+        hasGPU: snapshot.device.hasGPU,
+        gpuMaxBufferMB: snapshot.device.gpuMaxBuffer
+          ? Math.round(snapshot.device.gpuMaxBuffer / 1024 / 1024)
+          : null,
+        cachedWebllm,
+        cachedTransformers,
+        promptApi: snapshot.promptApi ?? false,
         transformersJs: transformersJsSupported,
+        ...(isSafari() && { transformersJsBlocked: 'safari-oom' }),
+        ...(isFirefox() && { transformersJsBlocked: 'firefox-cache-2gb' }),
+        anthropicKey: anthropicKey ? 'present' : 'missing',
       });
       console.info('[smart-llm] initial candidates\n' + fmtCandidates(r.control.candidates.get()));
+      console.info({ lol: window.crossOriginIsolated });
       console.info('[smart-llm] initial current', r.control.current.get());
       this.unsubscribers.push(
         r.control.candidates.subscribe((cs) =>
@@ -253,15 +330,37 @@ function makeGenerator(
   systemPrompt: string,
 ): LocalEngine['generate'] {
   return async (prompt, opts = {}) => {
-    const result = await generateText({
-      model,
-      system: systemPrompt,
-      prompt,
-      ...(opts.maxTokens !== undefined && { maxOutputTokens: opts.maxTokens }),
-      ...(opts.temperature !== undefined && { temperature: opts.temperature }),
-      ...(opts.signal !== undefined && { abortSignal: opts.signal }),
-    });
-    return result.text;
+    if (import.meta.env?.DEV) {
+      const charCount = (systemPrompt?.length ?? 0) + prompt.length;
+      console.info('[smart-llm] generate request', {
+        promptChars: prompt.length,
+        systemChars: systemPrompt?.length ?? 0,
+        totalChars: charCount,
+        longContext: charCount > 32000,
+        maxTokens: opts.maxTokens,
+      });
+    }
+    try {
+      const result = await generateText({
+        model,
+        system: systemPrompt,
+        prompt,
+        ...(opts.maxTokens !== undefined && { maxOutputTokens: opts.maxTokens }),
+        ...(opts.temperature !== undefined && { temperature: opts.temperature }),
+        ...(opts.signal !== undefined && { abortSignal: opts.signal }),
+      });
+      return result.text;
+    } catch (err) {
+      if (import.meta.env?.DEV) {
+        console.error('[smart-llm] generate failed', {
+          name: err instanceof Error ? err.name : 'unknown',
+          message: err instanceof Error ? err.message : String(err),
+          reason: (err as { reason?: string })?.reason,
+          attempts: (err as { attempts?: unknown[] })?.attempts?.length,
+        });
+      }
+      throw err;
+    }
   };
 }
 

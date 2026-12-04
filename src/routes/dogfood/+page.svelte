@@ -4,7 +4,7 @@
 	//
 	//   - probeDevice() → real WebGPU
 	//   - createCacheProbe() → real IndexedDB
-	//   - smartRouter({ providers: { anthropic, local }, ambition })
+	//   - aiRouter({ providers: { anthropic, local }, ambition })
 	//   - generateText() through smart-llm's LanguageModelV3
 	//   - control.candidates / current / progress / status reactive
 	//   - 'upgrade' event when prep completes
@@ -12,14 +12,14 @@
 	import { generateText } from 'ai';
 	import {
 		type AvailabilitySnapshot,
+		aiRouter,
 		type ControlCandidate,
 		type ControlCurrent,
 		createCacheProbe,
 		modelIdOrThrow,
 		probeDevice,
-		smartRouter,
 		type UpgradeEvent,
-	} from 'smart-llm';
+	} from 'ai-router';
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 
@@ -34,7 +34,7 @@
 	let promptApiSupported = $state(false);
 	let transformersJsSupported = $state(false);
 
-	let model: ReturnType<typeof smartRouter> | null = $state(null);
+	let model: ReturnType<typeof aiRouter> | null = $state(null);
 	let candidates = $state<readonly ControlCandidate[]>([]);
 	let current = $state<ControlCurrent | null>(null);
 	let progress = $state<number | null>(null);
@@ -80,7 +80,7 @@
 		for (const u of unsubscribers) u();
 		unsubscribers = [];
 
-		const r = smartRouter({ providers: { anthropic: apiKey, local: true } }, { availability });
+		const r = aiRouter({ providers: { anthropic: apiKey, local: true } }, { availability });
 		model = r;
 		candidates = r.control.candidates.get();
 		current = r.control.current.get();

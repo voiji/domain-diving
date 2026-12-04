@@ -28,7 +28,7 @@
     "@lucide/svelte": "^0.546.0",
     "@mlc-ai/web-llm": "^0.2.82",
     "ai": "^6",
-    "smart-llm": "file:../../smart-llm"
+    "ai-router": "file:../../smart-llm"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.13",
