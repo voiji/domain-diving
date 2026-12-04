@@ -332,10 +332,12 @@ export function buildLocalPrompt(
   creativityBoost = 0,
 ): string {
   const cfg = TIER_CONFIG[tier];
-  // Trim the exclude list hard once we're in divergence mode: a 150-name "do
-  // not repeat" block bloats the prompt and dominates the model's attention.
-  // The seen-set on the receive side still rejects any actual duplicates.
-  const excludeLimit = creativityBoost > 0 ? 40 : 150;
+  // Trim the exclude list hard once we're on the *divergent* track (boost
+  // >= 2 = Wild / deep dry-round escalation): a 150-name "do not repeat"
+  // block bloats the prompt and dominates the model's attention. Balanced
+  // (boost = 1) still benefits from the full exclude — its outputs still
+  // rotate STYLE_LEANS, so it's not throwing away topic anchoring anyway.
+  const excludeLimit = creativityBoost >= 2 ? 40 : 150;
   const excludeNote = exclude.length
     ? `\nAlready considered (do NOT repeat): ${exclude.slice(-excludeLimit).join(', ')}.`
     : '';
@@ -344,20 +346,28 @@ export function buildLocalPrompt(
       ? `TLD must be .${tlds[0]}.`
       : `TLD must be one of: ${tlds.map((t) => `.${t}`).join(', ')}.`;
   const kws = extractKeywords(idea);
+  // Three-tier kwLine: Safe insists on relation; Balanced asks for a mix;
+  // Wild drops the verbatim requirement entirely. Without the explicit
+  // "about half should include a topic word verbatim" wording at Balanced,
+  // models default-anchored to the divergent track and Balanced output
+  // became indistinguishable from Wild.
   const kwLine = kws.length
-    ? creativityBoost > 0
+    ? creativityBoost >= 2
       ? `Topic words for context only: ${kws.join(', ')}. Names this round should NOT contain these words verbatim — instead let the rationale carry the link to the idea.`
-      : `Topic words: ${kws.join(', ')}. Most names should clearly relate to one — either by including it as a substring, deriving from it, or evoking the same concept. A few brandable outliers are fine if they fit the idea well.`
+      : creativityBoost === 1
+        ? `Topic words: ${kws.join(', ')}. About half the names should include or directly derive from one of these words; the other half should evoke the idea without using the words verbatim. Aim for a deliberate mix, not all one or all the other.`
+        : `Topic words: ${kws.join(', ')}. Most names should clearly relate to one — either by including it as a substring, deriving from it, or evoking the same concept. A few brandable outliers are fine if they fit the idea well.`
     : '';
-  // When the loop is dry, swap into DIVERGENT_LEANS — but tiny models stay
-  // pinned (they can't follow abstract direction). The boost-based rotation
-  // ensures successive dry rounds land on different leans.
-  const useDivergent = creativityBoost > 0 && cfg.pinnedLeanIndex === undefined;
+  // DIVERGENT_LEANS only kicks in at boost >= 2 (Wild / deep escalation).
+  // Balanced (boost = 1) rotates STYLE_LEANS exactly like Safe — the
+  // difference at Balanced is in kwLine + temperature, not lean pool.
+  // Tiny models stay pinned regardless (they can't follow abstract leans).
+  const useDivergent = creativityBoost >= 2 && cfg.pinnedLeanIndex === undefined;
   const lean = useDivergent
     ? DIVERGENT_LEANS[(roundIdx + creativityBoost) % DIVERGENT_LEANS.length]
     : STYLE_LEANS[cfg.pinnedLeanIndex ?? roundIdx % STYLE_LEANS.length];
   const divergeNote =
-    creativityBoost > 0
+    creativityBoost >= 2
       ? `\nPrior rounds repeated themselves — take a sharply different angle this time. Drop the obvious word pairs and let the names feel a little weird.`
       : '';
   return `Generate ${cfg.count} domain names for: "${idea}".
@@ -370,11 +380,10 @@ For each name, the rationale must be a 4–8 word phrase that explains how THAT 
 
 Respond with ONE JSON object only, no markdown, no commentary, no extra text. Same shape — produce ${cfg.count} entries grounded in the idea above:
 ${
-  // Tiny models cargo-cult the few-shot verbatim (rationale and all), so
-  // brandable placeholders surface as garbage candidates. Keep them on the
-  // keyword-anchored example track even under boost — it'll mostly produce
-  // duplicates we filter, but at least nothing nonsensical reaches the user.
-  creativityBoost > 0 && cfg.pinnedLeanIndex === undefined
+  // Brandable few-shot only at boost >= 2 (Wild). At Balanced (boost = 1)
+  // the keyword-anchored few-shot keeps about half the names topic-bound,
+  // matching the kwLine instruction.
+  creativityBoost >= 2 && cfg.pinnedLeanIndex === undefined
     ? buildBrandableExamples(tlds, roundIdx + creativityBoost)
     : buildExamples(idea, tlds, roundIdx + creativityBoost)
 }`;
@@ -383,7 +392,7 @@ ${
 // =====================================================================================
 // Cloud — Anthropic API. Three parallel style briefs widen the diversity per round.
 // =====================================================================================
-interface StyleBrief {
+export interface StyleBrief {
   key: string;
   brief: string;
 }
@@ -406,6 +415,15 @@ export const STYLE_BRIEFS: StyleBrief[] = [
   },
 ];
 
+// Wild tone (boost >= 2) drops the `literal` brief from the parallel-3 cloud
+// mix. The literal brief is designed to stitch the topic word verbatim into the
+// name — exactly what Wild is asking to avoid. The remaining briefs absorb the
+// share (one will run twice with rotated few-shot/lean).
+export function briefsForBoost(boost: number): StyleBrief[] {
+  if (boost >= 2) return STYLE_BRIEFS.filter((b) => b.key !== 'literal');
+  return STYLE_BRIEFS;
+}
+
 export function buildCloudPrompt(
   idea: string,
   briefDef: StyleBrief,
@@ -413,8 +431,9 @@ export function buildCloudPrompt(
   tlds: string[],
   roundIdx: number,
   creativityBoost = 0,
+  briefIndex = 0,
 ): string {
-  const excludeLimit = creativityBoost > 0 ? 40 : 150;
+  const excludeLimit = creativityBoost >= 2 ? 40 : 150;
   const excludeNote = exclude.length
     ? `\n- Skip these (already considered): ${exclude.slice(-excludeLimit).join(', ')}`
     : '';
@@ -423,19 +442,35 @@ export function buildCloudPrompt(
       ? `Use ONLY this TLD: .${tlds[0]}.`
       : `Use ONLY these TLDs: ${tlds.map((t) => `.${t}`).join(', ')}.`;
   const kws = extractKeywords(idea);
+  // Same three-tier shape as buildLocalPrompt: Safe (boost 0) anchors to
+  // keywords, Balanced (boost 1) asks for a deliberate mix, Wild (boost >= 2)
+  // drops the verbatim requirement.
   const kwLine = kws.length
-    ? creativityBoost > 0
+    ? creativityBoost >= 2
       ? `- Topic words for context only: ${kws.join(', ')}. Avoid using them verbatim in the name — let the rationale carry the link to the idea.`
-      : `- Key concepts to draw from: ${kws.join(', ')}. At least half should include or evoke one.`
+      : creativityBoost === 1
+        ? `- Topic words: ${kws.join(', ')}. About half the names should include or directly derive from one of these; the other half should evoke the idea without using the words verbatim. Aim for a deliberate mix, not all one or all the other.`
+        : `- Key concepts to draw from: ${kws.join(', ')}. At least half should include or evoke one.`
     : '';
-  // Layer a divergent lean on top of the brief when prior rounds dried up.
+  // Divergent lean only layers in at Wild (boost >= 2). Per-brief offset
+  // (stride 3 across 8 leans) makes the parallel cloud calls pull from
+  // different moods — without it, all briefs in one round shared a single
+  // lean and outputs clustered ("five celestial names this round").
   const divergent =
-    creativityBoost > 0
-      ? DIVERGENT_LEANS[(roundIdx + creativityBoost) % DIVERGENT_LEANS.length]
+    creativityBoost >= 2
+      ? DIVERGENT_LEANS[(roundIdx + creativityBoost + briefIndex * 3) % DIVERGENT_LEANS.length]
       : null;
   const divergeBlock = divergent
     ? `\n\nPrior rounds repeated themselves. Layer this divergence on top of the brief: ${divergent}. Drop the obvious word pairs and produce names that feel meaningfully different from typical SaaS naming.`
     : '';
+  // At Wild, the model tends to staple the topic word onto rationales for
+  // names that don't actually evoke the idea ("moon-shaped imprint, vector
+  // creation"). Explicit anti-staple rule forces it to pick names whose
+  // link to the idea it can honestly defend in 4-8 words.
+  const rationaleRule =
+    creativityBoost >= 2
+      ? `\n- The rationale must explain HOW this specific name evokes the idea in 4–8 words. Do NOT staple the topic word onto a rationale that doesn't earn the link — if you can't honestly justify the connection, pick a different name.`
+      : '';
   return `You generate domain names for a business or product.
 
 The idea: "${idea}"
@@ -449,12 +484,12 @@ ${kwLine ? `${kwLine}\n` : ''}- 4–14 characters before the TLD
 - No hyphens, no numbers (unless genuinely creative)
 - Easy to spell
 - Avoid "Get-X", "X-ify", "X-ly", "Try-X" patterns
-- All lowercase${excludeNote}
+- All lowercase${rationaleRule}${excludeNote}
 
 Respond with ONLY valid JSON, no markdown fences, no preamble. Use the same shape:
 ${
-  creativityBoost > 0
-    ? buildBrandableExamples(tlds, roundIdx + creativityBoost)
+  creativityBoost >= 2
+    ? buildBrandableExamples(tlds, roundIdx + creativityBoost + briefIndex)
     : buildExamples(idea, tlds, roundIdx + creativityBoost)
 }`;
 }
@@ -467,9 +502,18 @@ async function cloudCallOneBrief(
   roundIdx: number,
   providerModel: import('@ai-sdk/provider').LanguageModelV3,
   creativityBoost: number,
+  briefIndex: number,
   signal?: AbortSignal,
 ): Promise<NameResult[]> {
-  const prompt = buildCloudPrompt(idea, briefDef, exclude, tlds, roundIdx, creativityBoost);
+  const prompt = buildCloudPrompt(
+    idea,
+    briefDef,
+    exclude,
+    tlds,
+    roundIdx,
+    creativityBoost,
+    briefIndex,
+  );
   const { generateText } = await import('ai');
   const result = await generateText({
     model: providerModel,
@@ -488,7 +532,7 @@ async function cloudGenerateRound(
 ): Promise<NameResult[]> {
   const boost = opts.creativityBoost ?? 0;
   const results = await Promise.all(
-    STYLE_BRIEFS.map((b) =>
+    briefsForBoost(boost).map((b, i) =>
       cloudCallOneBrief(
         idea,
         b,
@@ -497,6 +541,7 @@ async function cloudGenerateRound(
         opts.round,
         providerModel,
         boost,
+        i,
         opts.signal,
       ).catch((e) => {
         if (e instanceof Error && e.name === 'AbortError') throw e;
@@ -531,13 +576,15 @@ async function localGenerateRound(
   const cfg = TIER_CONFIG[tier];
   const boost = opts.creativityBoost ?? 0;
   const prompt = buildLocalPrompt(idea, exclude, opts.tlds, opts.round, tier, boost);
-  // Temperature ramp: +0.05 per dry round, capped low — past ~+0.10 small
-  // models start producing tokens that don't parse and spend a lot of decode
-  // budget doing it.
-  const tempBump = Math.min(boost * 0.05, 0.1);
-  // Cap output length when divergent. Less rambling = faster failure when
-  // the round is going to be dry anyway, and the count we ask for is small.
-  const maxTokens = boost > 0 ? Math.min(cfg.maxTokens, 700) : cfg.maxTokens;
+  // Temperature ramp: +0.05 per dry round, capped at +0.15 so the Wild tone
+  // (boost floor 2) lands above the Balanced ceiling. Past +0.15 small models
+  // start producing tokens that don't parse and spend a lot of decode budget
+  // doing it.
+  const tempBump = Math.min(boost * 0.05, 0.15);
+  // Cap output length on the divergent track (boost >= 2). Less rambling =
+  // faster failure when the round is going to be dry anyway. Balanced still
+  // gets the full token budget — its prompt is closer to Safe than to Wild.
+  const maxTokens = boost >= 2 ? Math.min(cfg.maxTokens, 700) : cfg.maxTokens;
   const genOpts: { signal?: AbortSignal; maxTokens?: number; temperature?: number } = {
     maxTokens,
     temperature: Math.min(cfg.temperature + tempBump, 1),
@@ -565,16 +612,18 @@ export async function generateRoundRaw(
 // (e.g. coinclip.io for "pdf editing toolkit"); the gate is cheap and pushes
 // that pain off the generator.
 //
-// Bypassed once we're on the divergent track (boost > 0): those prompts
+// Bypassed only on the divergent track (boost >= 2 = Wild): those prompts
 // intentionally pull names from outside the topic vocabulary (celestial,
 // foreign roots, oblique metaphors) and would otherwise be gutted by a
-// stem-overlap check that's tuned for literal naming.
+// stem-overlap check tuned for literal naming. Balanced (boost = 1) still
+// runs the gate — its kwLine explicitly asks for a mix that includes
+// keyword-derived names, so off-topic outputs there are bugs, not features.
 export function applyTopicGate(
   raw: NameResult[],
   idea: string,
   creativityBoost: number,
 ): NameResult[] {
-  const filtered = creativityBoost > 0 ? raw : filterRelevance(raw, idea);
+  const filtered = creativityBoost >= 2 ? raw : filterRelevance(raw, idea);
   if (import.meta.env?.DEV && filtered.length < raw.length) {
     const dropped = raw.filter((n) => !filtered.includes(n)).map((n) => n.domain);
     console.info('[domain-finder] dropped off-topic:', dropped);

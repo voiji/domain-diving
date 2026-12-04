@@ -25,6 +25,7 @@ import type { HistorySession } from '../storage';
 import { tldOf } from '../tlds';
 import type { EnginePicker } from './engine.svelte';
 import { type CompareRow, rerankerState } from './reranker.svelte';
+import { toneFloor, toneState } from './tone.svelte';
 
 export type Phase = 'idle' | 'generating' | 'checking' | 'done';
 
@@ -78,6 +79,15 @@ export class DomainSearch {
 
   get isWorking(): boolean {
     return this.phase === 'generating' || this.phase === 'checking' || this.engine.isWarming;
+  }
+
+  // Cancel only makes sense for in-flight generation/DNS — those steps respect
+  // AbortSignal end-to-end. Smart-llm's background model prep cannot be
+  // cancelled (no public API in @browser-ai/web-llm or transformers-js to
+  // interrupt the weight download), so we hide the button during pure prep
+  // rather than fake-cancel into a stuck state.
+  get canCancel(): boolean {
+    return this.phase === 'generating' || this.phase === 'checking';
   }
 
   private runOneBatch = async (
@@ -258,7 +268,16 @@ export class DomainSearch {
         }
       }
     } catch (e) {
-      if (!(e instanceof Error && e.name === 'AbortError')) {
+      const isAbort = e instanceof Error && e.name === 'AbortError';
+      if (import.meta.env?.DEV) {
+        console.info('[domain-search] runLoop exit', {
+          isAbort,
+          cancelled: this.cancelled,
+          aborted: this.abort?.signal.aborted ?? null,
+          message: e instanceof Error ? e.message : String(e),
+        });
+      }
+      if (!isAbort) {
         const msg = e instanceof Error ? e.message : '';
         this.onError(msg || 'Something went wrong. Try again?');
       }
@@ -285,7 +304,7 @@ export class DomainSearch {
     }
     // engine.isWarming is sourced from picker.engineLoading — flips on
     // automatically when the first generate() is in flight, off after.
-    this.runLoop(sel, idea, (s) => s.totalFound < TARGET_AVAILABLE);
+    this.runLoop(sel, idea, (s) => s.totalFound < TARGET_AVAILABLE, toneFloor(toneState.tone));
   };
 
   findMore = async (idea: string): Promise<void> => {
@@ -301,11 +320,24 @@ export class DomainSearch {
     // toward divergence from round one, scaled by how many names we've
     // already chewed through. Without this, loaded sessions re-enter the
     // exact prompt that produced the earlier batch and get back duplicates.
-    const initialBoost = Math.min(1 + Math.floor(this.seen.size / 30), 3);
+    //
+    // Two divergence signals are in play: the seen-set ramp here, and the
+    // user's tone floor. Take the stronger (not the sum) — both signals
+    // describe the same phenomenon, and adding them would double-count.
+    const findMoreBoost = Math.min(1 + Math.floor(this.seen.size / 30), 3);
+    const initialBoost = Math.max(findMoreBoost, toneFloor(toneState.tone));
     await this.runLoop(sel, idea, (s) => s.totalFresh < FIND_MORE_BATCH, initialBoost);
   };
 
   cancel = (): void => {
+    if (import.meta.env?.DEV) {
+      console.info('[domain-search] cancel', {
+        phase: this.phase,
+        isWarming: this.engine.isWarming,
+        hasAbort: this.abort !== null,
+        alreadyAborted: this.abort?.signal.aborted ?? null,
+      });
+    }
     this.cancelled = true;
     this.abort?.abort();
   };

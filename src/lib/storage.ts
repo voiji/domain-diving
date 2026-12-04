@@ -7,6 +7,7 @@ import type { AttemptRow, NameResult } from './names';
 export const FAVORITES_KEY = 'domain-finder.favorites.v1';
 export const HISTORY_KEY = 'domain-finder.history.v1';
 export const HISTORY_LIMIT = 20;
+export const TONE_KEY = 'domain-finder.tone.v1';
 
 export interface Favorite extends NameResult {
   savedAt: number;

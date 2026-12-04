@@ -14,12 +14,19 @@
 	import { history } from '$lib/state/history.svelte';
 	import { rerankerState } from '$lib/state/reranker.svelte';
 	import { TldPicker } from '$lib/state/tld-picker.svelte';
+	import { type Tone, toneState } from '$lib/state/tone.svelte';
 	import type { HistorySession } from '$lib/storage';
 
 	const EXAMPLE_PROMPTS = [
 		'a meditation app for new parents that times exercises to the baby nap',
 		'an indie newsletter about lesser-known European trains',
 		'a marketplace for handmade ceramic mugs from small studios',
+	];
+
+	const TONES: { id: Tone; label: string; hint: string }[] = [
+		{ id: 'safe', label: 'Safe', hint: 'Literal, on-topic, predictable' },
+		{ id: 'balanced', label: 'Balanced', hint: 'Mixed brandable + literal' },
+		{ id: 'wild', label: 'Wild', hint: 'Brandable, oblique, no topic words' },
 	];
 
 	let idea = $state('');
@@ -81,6 +88,10 @@
 	}
 
 	const statusLine = $derived.by((): string | null => {
+		// Pure prep, nothing else inflight: surface honestly that this can't be
+		// cancelled — model weights download once and there's no abort hook.
+		if (engine.state === 'loading' && !search.canCancel)
+			return 'Preparing model — first run only, this can take a minute.';
 		if (engine.state === 'loading') return 'Setting up — preparing the model…';
 		if (search.phase === 'generating') {
 			return search.available.length > 0
@@ -114,10 +125,6 @@
 		engine.ensureSelection().then((sel) => {
 			console.log('Engine selection :', sel);
 		});
-	});
-
-	$effect(() => {
-		console.log({ profile: $state.snapshot(engine.deviceProfile) });
 	});
 </script>
 
@@ -236,8 +243,29 @@
 
 			<TldPickerPanel {tld} disabled={search.isWorking} />
 
+			<div class="flex items-center gap-3 mt-5 flex-wrap">
+				<span class="font-mono text-[10px] uppercase tracking-[0.3em] text-stone-500">tone</span>
+				<div class="inline-flex border border-ink/30">
+					{#each TONES as t (t.id)}
+						<button
+							type="button"
+							onclick={() => (toneState.tone = t.id)}
+							disabled={search.isWorking}
+							title={t.hint}
+							class="px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.2em] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+							class:bg-ink={toneState.tone === t.id}
+							class:text-paper={toneState.tone === t.id}
+							class:hover:bg-ink={toneState.tone !== t.id}
+							class:hover:text-paper={toneState.tone !== t.id}
+						>
+							{t.label}
+						</button>
+					{/each}
+				</div>
+			</div>
+
 			<div class="flex items-center justify-between mt-6 gap-4 flex-wrap">
-				{#if search.isWorking}
+				{#if search.canCancel}
 					<button
 						onclick={search.cancel}
 						class="group inline-flex items-center gap-3 px-6 py-3 font-mono text-sm uppercase tracking-[0.2em] bg-ink text-paper shadow-block transition-all hover:-translate-y-0.5"
@@ -248,6 +276,13 @@
 						</span>
 						Cancel
 					</button>
+				{:else if search.isWorking}
+					<span
+						class="inline-flex items-center gap-3 px-6 py-3 font-mono text-sm uppercase tracking-[0.2em] bg-ink/5 text-stone-500"
+					>
+						<Loader2 size={16} class="animate-spin opacity-60" />
+						Preparing model…
+					</span>
 				{:else}
 					<button
 						onclick={start}

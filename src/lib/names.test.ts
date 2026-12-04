@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  briefsForBoost,
+  buildCloudPrompt,
+  buildLocalPrompt,
   filterRelevance,
   isRelevant,
   parseNamesJson,
   rationaleMentionsKeyword,
+  STYLE_BRIEFS,
   tierFromSelection,
 } from './names';
 import type { Selection } from './picker';
@@ -301,5 +305,102 @@ describe('filterRelevance', () => {
     ];
     const out = filterRelevance(candidates, 'edit pdf app');
     expect(out.map((n) => n.domain)).toEqual(['pdkit.io']);
+  });
+});
+
+// Word boundaries: `verba` would otherwise false-match `verbatim` in the
+// kwLine wording shared with the brandable prompt path.
+const BRANDABLE_SEEDS =
+  /\b(?:kintsu|pavora|lumara|verba|fjorde|kanto|noria|opaline|cindra|malve|asterin|sereno|velara|kosmin|mirador|ondara)\b/;
+
+describe('buildLocalPrompt — tone-driven branches', () => {
+  test('boost 0 (safe) uses "should clearly relate" wording + keyword-anchored few-shot', () => {
+    const p = buildLocalPrompt('dog walking app', [], ['com'], 0, 'mid', 0);
+    expect(p).toContain('should clearly relate');
+    expect(p).not.toContain('for context only');
+    expect(p).not.toContain('deliberate mix');
+    expect(p.toLowerCase()).toMatch(/dog|walk/);
+    expect(p).not.toMatch(BRANDABLE_SEEDS);
+  });
+
+  test('boost 1 (balanced) uses "deliberate mix" wording + keyword-anchored few-shot', () => {
+    const p = buildLocalPrompt('dog walking app', [], ['com'], 0, 'mid', 1);
+    expect(p).toContain('deliberate mix');
+    expect(p).toContain('About half');
+    expect(p).not.toContain('should clearly relate');
+    expect(p).not.toContain('for context only');
+    // Still keyword-anchored, not brandable, so we expect topic stems present
+    // and brandable seed pool absent.
+    expect(p.toLowerCase()).toMatch(/dog|walk/);
+    expect(p).not.toMatch(BRANDABLE_SEEDS);
+  });
+
+  test('boost 2 (wild) uses "for context only" wording + brandable few-shot', () => {
+    const p = buildLocalPrompt('dog walking app', [], ['com'], 0, 'mid', 2);
+    expect(p).toContain('for context only');
+    expect(p).not.toContain('deliberate mix');
+    expect(p).toMatch(BRANDABLE_SEEDS);
+  });
+
+  test('tiny tier keeps keyword-anchored few-shot even at wild', () => {
+    // Tiny models cargo-cult brandable few-shot rationales as garbage tokens.
+    // The pinnedLeanIndex guard in buildLocalPrompt keeps them on the
+    // keyword-anchored example track regardless of boost.
+    const p = buildLocalPrompt('dog walking app', [], ['com'], 0, 'tiny', 2);
+    expect(p).not.toMatch(BRANDABLE_SEEDS);
+  });
+});
+
+describe('buildCloudPrompt — tone-driven branches', () => {
+  const brief = STYLE_BRIEFS[0]; // kwLine wording is brief-independent
+  test('boost 0 (safe) uses "Key concepts to draw from" wording, no divergence layer', () => {
+    const p = buildCloudPrompt('dog walking app', brief, [], ['com'], 0, 0);
+    expect(p).toContain('Key concepts to draw from');
+    expect(p).not.toContain('Topic words for context only');
+    expect(p).not.toContain('deliberate mix');
+    expect(p).not.toContain('Layer this divergence');
+  });
+
+  test('boost 1 (balanced) uses "deliberate mix" wording, no divergence layer', () => {
+    const p = buildCloudPrompt('dog walking app', brief, [], ['com'], 0, 1);
+    expect(p).toContain('deliberate mix');
+    expect(p).toContain('About half');
+    expect(p).not.toContain('Topic words for context only');
+    expect(p).not.toContain('Layer this divergence');
+  });
+
+  test('boost 2 (wild) uses "for context only" wording + divergence layer + anti-staple rationale rule', () => {
+    const p = buildCloudPrompt('dog walking app', brief, [], ['com'], 0, 2);
+    expect(p).toContain('Topic words for context only');
+    expect(p).toContain('Layer this divergence on top of the brief');
+    expect(p).toContain('Do NOT staple the topic word');
+  });
+
+  test('boost 2 with different briefIndex picks different divergent leans', () => {
+    // Per-brief offset (stride 3 across 8 leans) ensures the two parallel
+    // cloud calls at Wild pull from different moods.
+    const p0 = buildCloudPrompt('dog walking app', brief, [], ['com'], 0, 2, 0);
+    const p1 = buildCloudPrompt('dog walking app', brief, [], ['com'], 0, 2, 1);
+    // Same prompt scaffolding modulo the divergent lean substring — pull out
+    // the lean clause and assert they're not the same lean.
+    const leanRe = /Layer this divergence on top of the brief: ([^.]+?)\./;
+    const m0 = p0.match(leanRe);
+    const m1 = p1.match(leanRe);
+    expect(m0?.[1]).toBeTruthy();
+    expect(m1?.[1]).toBeTruthy();
+    expect(m0?.[1]).not.toBe(m1?.[1]);
+  });
+});
+
+describe('briefsForBoost — Wild drops the literal brief', () => {
+  test('boost 0 returns all three style briefs', () => {
+    expect(briefsForBoost(0).map((b) => b.key)).toEqual(['literal', 'brandable', 'punchy']);
+  });
+  test('boost 1 returns all three style briefs (Balanced keeps the mix)', () => {
+    expect(briefsForBoost(1).map((b) => b.key)).toEqual(['literal', 'brandable', 'punchy']);
+  });
+  test('boost >= 2 drops the literal brief (Wild)', () => {
+    expect(briefsForBoost(2).map((b) => b.key)).toEqual(['brandable', 'punchy']);
+    expect(briefsForBoost(5).map((b) => b.key)).toEqual(['brandable', 'punchy']);
   });
 });
