@@ -16,7 +16,7 @@ The app runs in the browser with no backend. When the browser can run a model lo
 
 ## Language models
 
-The app selects a model through `ai-router`, a local library in `../../smart-llm`. `ai-router` probes the browser and picks from these providers:
+The app selects a model through `local-first-ai`, a local library in `../../smart-llm`. `local-first-ai` probes the browser and picks from these providers:
 
 | Provider | Where it runs | Requirement |
 |---|---|---|
@@ -39,11 +39,11 @@ Warning: Use this only on your own machine. The key stays in the browser in plai
 
 - Bun
 - Node.js 24.4.0 (see `.tool-versions`)
-- The `smart-llm` repository at `../../smart-llm`, relative to this folder. `package.json` loads `ai-router` from that path, so `bun install` fails without it.
+- The `local-first-ai` repository, cloned to `../../smart-llm` relative to this folder. `package.json` loads `local-first-ai` from that path, so `bun install` fails without it.
 
 ## Run the app
 
-1. Clone `smart-llm` to `../../smart-llm`.
+1. Clone `local-first-ai` to `../../smart-llm`. The folder keeps the old name, because `package.json` uses that path.
 2. Install the dependencies:
 
    ```sh
@@ -58,7 +58,7 @@ Warning: Use this only on your own machine. The key stays in the browser in plai
 
 4. Open the URL that Vite prints.
 
-The route `/dogfood` is a test page for `ai-router`. It shows the probed device, the candidate models, and the download progress, and it sends a test prompt.
+The route `/dogfood` is a test page for `local-first-ai`. It shows the probed device, the candidate models, and the download progress, and it sends a test prompt.
 
 ## Scripts
 
@@ -83,7 +83,7 @@ The app uses `@sveltejs/adapter-static` with `200.html` as the fallback page. Up
 | Path | Contents |
 |---|---|
 | `src/routes/+page.svelte` | The main search page. |
-| `src/routes/dogfood/` | The `ai-router` test page. |
+| `src/routes/dogfood/` | The `local-first-ai` test page. |
 | `src/lib/names.ts` | Prompts, response parsing and the topic-relevance filter. |
 | `src/lib/dns.ts` | The DNS availability check. |
 | `src/lib/tlds.ts` | TLD lists and rough prices. |

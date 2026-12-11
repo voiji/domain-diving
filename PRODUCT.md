@@ -33,12 +33,12 @@ Two claims together make the product different:
 ## Capabilities and Constraints
 
 - The site is static, with no server and no accounts. All user data stays in the browser. Future work must not add a backend.
-- The app selects a model through `ai-router`: Chrome Prompt API, WebLLM, transformers.js, or Anthropic with a user key.
+- The app selects a model through `local-first-ai`: Chrome Prompt API, WebLLM, transformers.js, or Anthropic with a user key.
 - Availability is an estimate. A name with no DNS records (NXDOMAIN) shows as available, but a registered domain with no DNS records also shows as available. The product says so.
 - Each TLD shows a rough first-year price.
 - Available domains currently link to the Namecheap registration page. The registrar choice is not a brand commitment.
 - The current name is "Domain Divining" (page title). The repository is named domain-checker. The final public name is undecided.
-- The route `/dogfood` is an internal test page for `ai-router`. It is not part of the public product.
+- The route `/dogfood` is an internal test page for `local-first-ai`. It is not part of the public product.
 
 ## Brand Commitments
 
