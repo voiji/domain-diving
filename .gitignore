@@ -34,3 +34,5 @@ docs/superpowers
 .serena
 docs/superpowers
 .impeccable
+.vercel
+.env*
