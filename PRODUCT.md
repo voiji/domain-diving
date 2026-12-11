@@ -42,12 +42,12 @@ Two claims together make the product different:
 
 ## Brand Commitments
 
-None yet. The current look (serif headings, stone colors) is a default placeholder. It is not a chosen direction, and a redesign can replace it.
+The departures-board design is the chosen direction. `DESIGN.md` records it.
 
 ## Evidence on Hand
 
 - The product copy in `src/routes/+page.svelte`, including the hero line "Names you can actually buy."
-- `src/assets/hero.png`, `static/favicon.svg`, `static/icons.svg`.
+- `src/assets/hero.png`, and the split-flap favicon in `static/favicon.svg`.
 - Prompt eval results in `evals/`.
 
 There are no testimonials, no user counts, no press and no registrar partnership. Future work must not invent them.
