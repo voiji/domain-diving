@@ -531,6 +531,10 @@ async function cloudGenerateRound(
   opts: RoundOpts,
 ): Promise<NameResult[]> {
   const boost = opts.creativityBoost ?? 0;
+  // One failed brief still leaves names from the others. If every brief
+  // failed (an expired key, no credit, a CORS refusal), the round has no
+  // names because the model failed, not because none were free: say so.
+  const failures: unknown[] = [];
   const results = await Promise.all(
     briefsForBoost(boost).map((b, i) =>
       cloudCallOneBrief(
@@ -545,10 +549,12 @@ async function cloudGenerateRound(
         opts.signal,
       ).catch((e) => {
         if (e instanceof Error && e.name === 'AbortError') throw e;
+        failures.push(e);
         return [];
       }),
     ),
   );
+  if (results.length > 0 && failures.length === results.length) throw failures[0];
   const seen = new Set<string>();
   const pool: NameResult[] = [];
   for (const list of results) {

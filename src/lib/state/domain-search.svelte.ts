@@ -278,7 +278,11 @@ export class DomainSearch {
         });
       }
       if (!isAbort) {
-        const msg = e instanceof Error ? e.message : '';
+        // A router failure carries the last provider error as its cause, for
+        // example "Your credit balance is too low". That tells the user what
+        // to fix; the router's own summary does not.
+        const cause = e instanceof Error && e.cause instanceof Error ? e.cause : null;
+        const msg = cause?.message || (e instanceof Error ? e.message : '');
         this.onError(msg || 'Something went wrong. Try again?');
       }
     } finally {
