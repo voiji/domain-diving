@@ -262,7 +262,6 @@ export class EnginePicker {
         anthropicKey: anthropicKey ? 'present' : 'missing',
       });
       console.info('[smart-llm] initial candidates\n' + fmtCandidates(r.control.candidates.get()));
-      console.info({ lol: window.crossOriginIsolated });
       console.info('[smart-llm] initial current', r.control.current.get());
       this.unsubscribers.push(
         r.control.candidates.subscribe((cs) =>
