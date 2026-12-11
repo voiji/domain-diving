@@ -500,7 +500,7 @@ async function cloudCallOneBrief(
   exclude: string[],
   tlds: string[],
   roundIdx: number,
-  providerModel: import('@ai-sdk/provider').LanguageModelV3,
+  providerModel: import('@ai-sdk/provider').LanguageModelV4,
   creativityBoost: number,
   briefIndex: number,
   signal?: AbortSignal,
@@ -525,7 +525,7 @@ async function cloudCallOneBrief(
 }
 
 async function cloudGenerateRound(
-  providerModel: import('@ai-sdk/provider').LanguageModelV3,
+  providerModel: import('@ai-sdk/provider').LanguageModelV4,
   idea: string,
   exclude: string[],
   opts: RoundOpts,

@@ -3,23 +3,28 @@
 	// end-to-end against real browser primitives.
 	//
 	//   - probeDevice() → real WebGPU
-	//   - createCacheProbe() → real IndexedDB
-	//   - aiRouter({ providers: { anthropic, local }, ambition })
-	//   - generateText() through smart-llm's LanguageModelV3
+	//   - probeBrowser({ local }) → real cache probe of the WebLLM candidates
+	//   - createRouter({ providers: { anthropic, local }, ambition })
+	//   - generateText() through smart-llm's LanguageModelV4
 	//   - control.candidates / current / progress / status reactive
 	//   - 'upgrade' event when prep completes
 
 	import { generateText } from 'ai';
 	import {
 		type AvailabilitySnapshot,
-		aiRouter,
 		type ControlCandidate,
 		type ControlCurrent,
-		createCacheProbe,
+		createRouter,
 		modelIdOrThrow,
-		probeDevice,
+		probeBrowser,
 		type UpgradeEvent,
-	} from 'ai-router';
+	} from 'local-first-ai';
+	import { promptApi } from 'local-first-ai/prompt-api';
+	import { transformersJs as transformersJsEngine } from 'local-first-ai/transformers-js';
+	import { webllm } from 'local-first-ai/webllm';
+
+	const LOCAL = [webllm, transformersJsEngine, promptApi] as const;
+
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 
@@ -34,7 +39,7 @@
 	let promptApiSupported = $state(false);
 	let transformersJsSupported = $state(false);
 
-	let model: ReturnType<typeof aiRouter> | null = $state(null);
+	let model: ReturnType<typeof createRouter> | null = $state(null);
 	let candidates = $state<readonly ControlCandidate[]>([]);
 	let current = $state<ControlCurrent | null>(null);
 	let progress = $state<number | null>(null);
@@ -45,32 +50,18 @@
 
 	async function probeAndBuild(): Promise<void> {
 		if (!browser) return;
-		const dev = await probeDevice();
-		device = dev;
-
-		const cacheProbe = createCacheProbe();
 		const candidateIds = [
 			'Llama-3.2-1B-Instruct-q4f16_1-MLC',
 			'Llama-3.2-3B-Instruct-q4f16_1-MLC',
 			'Llama-3.1-8B-Instruct-q4f16_1-MLC-1k',
 		];
-		const cached: string[] = [];
-		for (const id of candidateIds) if (await cacheProbe.isCached(id)) cached.push(id);
-		cachedModels = cached;
-
-		const [browserAi, trj] = await Promise.all([
-			import('@browser-ai/core'),
-			import('@browser-ai/transformers-js'),
-		]);
-		promptApiSupported = browserAi.doesBrowserSupportBrowserAI();
-		transformersJsSupported = trj.doesBrowserSupportTransformersJS();
-
-		const availability: AvailabilitySnapshot = {
-			device: dev,
-			cachedModels: new Set(cached.map((s) => modelIdOrThrow(`webllm/${s}`))),
-			promptApi: promptApiSupported,
-			transformersJs: transformersJsSupported,
-		};
+		const availability = await probeBrowser({ local: LOCAL, webllmCandidates: candidateIds });
+		device = availability.device;
+		cachedModels = [...availability.cachedModels]
+			.filter((id) => id.startsWith('webllm/'))
+			.map((id) => id.slice('webllm/'.length));
+		promptApiSupported = availability.promptApi ?? false;
+		transformersJsSupported = availability.transformersJs ?? false;
 
 		rebuild(availability);
 	}
@@ -80,7 +71,7 @@
 		for (const u of unsubscribers) u();
 		unsubscribers = [];
 
-		const r = aiRouter({ providers: { anthropic: apiKey, local: true } }, { availability });
+		const r = createRouter({ providers: { anthropic: apiKey, local: LOCAL } }, { availability });
 		model = r;
 		candidates = r.control.candidates.get();
 		current = r.control.current.get();

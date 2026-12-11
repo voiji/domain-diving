@@ -6,7 +6,7 @@
 //   1. Construct → kick off async probe (device caps + cache + prompt-api +
 //      transformers-js support). Stay in 'detecting' state until the probe
 //      resolves.
-//   2. Build aiRouter with the resolved availability snapshot. Subscribe
+//   2. Build createRouter with the resolved availability snapshot. Subscribe
 //      to control.current → re-derive the wrapped Selection.
 //   3. control.status flips to 'preparing' → engineLoading goes true while
 //      the chosen webllm target downloads in the background; flips back to
@@ -16,12 +16,15 @@
 import { generateText } from 'ai';
 import {
   type AvailabilitySnapshot,
-  aiRouter,
   type Control,
+  createRouter,
   modelIdOrThrow,
   probeBrowser,
-} from 'ai-router';
-import { buildRegistry } from 'ai-router/registry';
+} from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { buildRegistry } from 'local-first-ai/registry';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 import { browser } from '$app/environment';
 import { type EngineState, type IconKind, selectionIcon, selectionLabel } from '../engine';
 import { LOCAL_SYSTEM } from '../names';
@@ -33,6 +36,9 @@ import { type DeviceProfile, isLocalSelection, type LocalEngine, type Selection 
 // so we probe the fetch URL directly. Driven from the smart-llm registry so
 // any model upstream adds becomes probable automatically — no mirrored list
 // to drift out of sync.
+// The local engines: the router and probeBrowser take the same list.
+const LOCAL = [webllm, transformersJs, promptApi] as const;
+
 const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 
 function allTransformersIds(): readonly string[] {
@@ -133,7 +139,7 @@ export class EnginePicker {
   private currentSel = $state<Selection | null>(null);
   private engineLoading = $state(false);
   private booted = $state(false);
-  private model: import('@ai-sdk/provider').LanguageModelV3 | null = null;
+  private model: import('@ai-sdk/provider').LanguageModelV4 | null = null;
   private control: Control | null = null;
   private unsubscribers: Array<() => void> = [];
 
@@ -143,13 +149,13 @@ export class EnginePicker {
   }
 
   private async boot(): Promise<void> {
-    // probeBrowser() drives the webllm cache probe from ai-router's full
+    // probeBrowser() drives the webllm cache probe from local-first-ai's full
     // registry by default — every webllm entry upstream ships gets probed
     // automatically. We layer a transformers-js cache probe on top because
-    // ai-router's own transformers-js probe checks the wrong id (see
+    // local-first-ai's own transformers-js probe checks the wrong id (see
     // isTransformersCached).
     const [snapshot, transformersHits] = await Promise.all([
-      probeBrowser(),
+      probeBrowser({ local: LOCAL }),
       Promise.all(
         allTransformersIds().map(async (id) => ({ id, cached: await isTransformersCached(id) })),
       ),
@@ -159,8 +165,8 @@ export class EnginePicker {
     // See isSafari() / isFirefox() comments — block transformers-js generation
     // on browsers where the loader reliably crashes for our catalog sizes
     // regardless of what smart-llm's support probe reports.
-    const transformersJsSupported =
-      (snapshot.transformersJs ?? false) && !isSafari() && !isFirefox();
+    const transformersJsSupported = (snapshot.transformersJs ?? false) && !isSafari();
+    // && !isFirefox();
 
     const extras = readNavigatorExtras();
     let storageQuotaGB: number | null = null;
@@ -181,14 +187,16 @@ export class EnginePicker {
       promptApiStatus: snapshot.promptApi ? 'available' : null,
     };
 
-    const availability: AvailabilitySnapshot = {
-      ...snapshot,
-      cachedModels: new Set([
-        ...snapshot.cachedModels,
-        ...cachedTransformers.map((id) => modelIdOrThrow(id)),
-      ]),
-      transformersJs: transformersJsSupported,
-    };
+    const availability: AvailabilitySnapshot = isFirefox()
+      ? { ...snapshot, device: { ...snapshot.device, hasGPU: false, tabBudgetMB: 16384 } }
+      : {
+          ...snapshot,
+          cachedModels: new Set([
+            ...snapshot.cachedModels,
+            ...cachedTransformers.map((id) => modelIdOrThrow(id)),
+          ]),
+          transformersJs: transformersJsSupported,
+        };
 
     // Anthropic only joins the candidate pool when a real API key is
     // available. Earlier llm-pick wiring used `apiKey: 'browser-direct'`
@@ -198,10 +206,20 @@ export class EnginePicker {
     // serve, and the candidate list won't show false-positive cloud entries.
     const anthropicKey =
       typeof localStorage !== 'undefined' ? (localStorage.getItem('anthropic-api-key') ?? '') : '';
-    const r = aiRouter(
+    const r = createRouter(
       anthropicKey
-        ? { providers: { anthropic: anthropicKey, local: true } }
-        : { providers: { local: true } },
+        ? {
+            providers: {
+              // A key in the browser: Anthropic refuses the request on CORS
+              // without this header. The key is the user's own (localStorage).
+              anthropic: {
+                apiKey: anthropicKey,
+                headers: { 'anthropic-dangerous-direct-browser-access': 'true' },
+              },
+              local: LOCAL,
+            },
+          }
+        : { providers: { local: LOCAL } },
       { availability },
     );
     this.model = r.model;
@@ -240,7 +258,7 @@ export class EnginePicker {
         promptApi: snapshot.promptApi ?? false,
         transformersJs: transformersJsSupported,
         ...(isSafari() && { transformersJsBlocked: 'safari-oom' }),
-        ...(isFirefox() && { transformersJsBlocked: 'firefox-cache-2gb' }),
+        // ...(isFirefox() && { transformersJsBlocked: 'firefox-cache-2gb' }),
         anthropicKey: anthropicKey ? 'present' : 'missing',
       });
       console.info('[smart-llm] initial candidates\n' + fmtCandidates(r.control.candidates.get()));
@@ -326,7 +344,7 @@ export class EnginePicker {
 }
 
 function makeGenerator(
-  model: import('@ai-sdk/provider').LanguageModelV3,
+  model: import('@ai-sdk/provider').LanguageModelV4,
   systemPrompt: string,
 ): LocalEngine['generate'] {
   return async (prompt, opts = {}) => {

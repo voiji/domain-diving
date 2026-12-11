@@ -1,11 +1,11 @@
 // Local equivalents of llm-pick's Selection / DeviceProfile shapes.
 // domain-checker's older code was wired to llm-pick's surface; smart-llm
-// returns LanguageModelV3 + Control instead. We adapt by wrapping
+// returns LanguageModelV4 + Control instead. We adapt by wrapping
 // smart-llm output into Selection-shaped objects so names.ts /
 // state/domain-search.svelte.ts / components/EngineBadge.svelte continue
 // working without churn.
 
-import type { LanguageModelV3 } from '@ai-sdk/provider';
+import type { LanguageModelV4 } from '@ai-sdk/provider';
 
 export interface DeviceProfile {
   cores: number;
@@ -45,7 +45,7 @@ export interface CloudSelection {
   /** Provider's model id (suffix after the canonical 'provider/' prefix). */
   readonly model: string;
   /** AI SDK V3 model object — pass to generateText / streamText. */
-  readonly providerModel: LanguageModelV3;
+  readonly providerModel: LanguageModelV4;
 }
 
 export type Selection = LocalSelection | CloudSelection;

@@ -14,8 +14,11 @@ export function selectionLabel(sel: Selection | null): string {
       return 'Gemini Nano · built-in';
     case 'webllm':
       return `${sel.id.split('-Instruct-')[0]} · local`;
-    case 'transformers': {
-      const stem = sel.id.split('/').pop() ?? sel.id;
+    case 'transformers':
+    case 'transformers-js': {
+      const stem = (sel.id.split('/').pop() ?? sel.id)
+        .replace(/-ONNX.*$/i, '')
+        .replace(/-instruct$/i, '');
       return `${stem} · local`;
     }
     default:
