@@ -124,16 +124,6 @@ export class DomainSearch {
     const tldOk = pool.filter((n) => allowed.has(tldOf(n.domain)));
     const fresh = tldOk.filter((n) => !this.seen.has(n.domain));
     for (const n of fresh) this.seen.add(n.domain);
-    if (import.meta.env?.DEV) {
-      console.info('[domain-search] round', roundIdx, {
-        boost: creativityBoost,
-        pool: pool.length,
-        tldRejected: pool.length - tldOk.length,
-        seenRejected: tldOk.length - fresh.length,
-        fresh: fresh.length,
-        sample: pool.slice(0, 5).map((n) => n.domain),
-      });
-    }
     if (fresh.length === 0) return { fresh: 0, found: 0 };
 
     this.progress = { checked: 0, total: fresh.length };
@@ -214,19 +204,6 @@ export class DomainSearch {
       agreement,
       disagreement: rows.length - agreement,
     });
-    if (import.meta.env?.DEV) {
-      console.info(
-        '[reranker] round',
-        opts.round,
-        rows.map((r) => ({
-          domain: r.domain,
-          gate: r.gateKept ? 'keep' : 'DROP',
-          rerank: r.rerankerKept ? 'keep' : 'DROP',
-          cosine: r.cosine.toFixed(3),
-          disagree: r.gateKept !== r.rerankerKept,
-        })),
-      );
-    }
 
     const keptDomains = new Set(rows.filter((r) => r.rerankerKept).map((r) => r.domain));
     return raw.filter((n) => keptDomains.has(n.domain));
@@ -269,14 +246,6 @@ export class DomainSearch {
       }
     } catch (e) {
       const isAbort = e instanceof Error && e.name === 'AbortError';
-      if (import.meta.env?.DEV) {
-        console.info('[domain-search] runLoop exit', {
-          isAbort,
-          cancelled: this.cancelled,
-          aborted: this.abort?.signal.aborted ?? null,
-          message: e instanceof Error ? e.message : String(e),
-        });
-      }
       if (!isAbort) {
         // A router failure carries the last provider error as its cause, for
         // example "Your credit balance is too low". That tells the user what
@@ -334,14 +303,6 @@ export class DomainSearch {
   };
 
   cancel = (): void => {
-    if (import.meta.env?.DEV) {
-      console.info('[domain-search] cancel', {
-        phase: this.phase,
-        isWarming: this.engine.isWarming,
-        hasAbort: this.abort !== null,
-        alreadyAborted: this.abort?.signal.aborted ?? null,
-      });
-    }
     this.cancelled = true;
     this.abort?.abort();
   };

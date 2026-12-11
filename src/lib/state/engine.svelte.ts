@@ -29,6 +29,7 @@ import { browser } from '$app/environment';
 import { type EngineState, type IconKind, selectionIcon, selectionLabel } from '../engine';
 import { LOCAL_SYSTEM } from '../names';
 import { type DeviceProfile, isLocalSelection, type LocalEngine, type Selection } from '../picker';
+import { logRouting } from '../router-log';
 
 // transformers-js cache probe — smart-llm's own isCached for transformers-js
 // checks the *base* model id (e.g. meta-llama/Llama-3.2-1B-Instruct), but
@@ -232,58 +233,12 @@ export class EnginePicker {
       r.control.status.subscribe((s) => (this.engineLoading = s === 'preparing')),
     );
 
-    // Dev-only routing diagnostics. Logs the initial candidate snapshot
-    // (with available bits + tier-derived ordering) and every reactive
-    // change after that. Combined with onUpgrade events, this is the
-    // "why did smart-llm pick X" answer until the structured pickTrace
-    // API lands upstream.
-    if (import.meta.env?.DEV) {
-      const fmtCandidates = (cs: readonly { id: string; score: number; available: boolean }[]) =>
-        cs
-          .map((c, i) => `${i + 1}. ${c.available ? '✓' : '✗'} ${c.id} (q=${c.score.toFixed(2)})`)
-          .join('\n');
-      const cachedWebllm = [...snapshot.cachedModels]
-        .filter((id) => id.startsWith('webllm/'))
-        .map((id) => id.slice('webllm/'.length));
-      console.info('[smart-llm] availability', {
-        device: snapshot.device,
-        tabBudgetMB: snapshot.device.tabBudgetMB,
-        memoryGB: snapshot.device.memoryGB,
-        hasGPU: snapshot.device.hasGPU,
-        gpuMaxBufferMB: snapshot.device.gpuMaxBuffer
-          ? Math.round(snapshot.device.gpuMaxBuffer / 1024 / 1024)
-          : null,
-        cachedWebllm,
-        cachedTransformers,
-        promptApi: snapshot.promptApi ?? false,
-        transformersJs: transformersJsSupported,
-        ...(isSafari() && { transformersJsBlocked: 'safari-oom' }),
-        // ...(isFirefox() && { transformersJsBlocked: 'firefox-cache-2gb' }),
-        anthropicKey: anthropicKey ? 'present' : 'missing',
-      });
-      console.info('[smart-llm] initial candidates\n' + fmtCandidates(r.control.candidates.get()));
-      console.info('[smart-llm] initial current', r.control.current.get());
-      this.unsubscribers.push(
-        r.control.candidates.subscribe((cs) =>
-          console.info('[smart-llm] candidates updated\n' + fmtCandidates(cs)),
-        ),
-        r.control.current.subscribe((cur) => console.info('[smart-llm] current →', cur)),
-        r.control.status.subscribe((s) => console.info('[smart-llm] status →', s)),
-        r.control.progress.subscribe((p) =>
-          p === null
-            ? console.info('[smart-llm] progress idle')
-            : console.info(`[smart-llm] progress ${Math.round(p * 100)}%`),
-        ),
-        r.control.on('upgrade', ({ from, to }) =>
-          console.info(`[smart-llm] upgrade ${from} → ${to}`),
-        ),
-        r.control.on('attempt', ({ id, ok, error }) =>
-          console.info(
-            `[smart-llm] attempt ${id} ${ok ? '✓' : `✗ ${error instanceof Error ? error.message : ''}`}`,
-          ),
-        ),
-      );
-    }
+    this.unsubscribers.push(
+      ...logRouting(availability, r.control, {
+        cloudKey: anthropicKey !== '',
+        ...(isSafari() && { transformersJsBlocked: 'Safari memory limit' }),
+      }),
+    );
 
     if (this.currentSel && isLocalSelection(this.currentSel)) {
       this.currentSel.engine.warm?.().catch(() => {});
@@ -347,37 +302,15 @@ function makeGenerator(
   systemPrompt: string,
 ): LocalEngine['generate'] {
   return async (prompt, opts = {}) => {
-    if (import.meta.env?.DEV) {
-      const charCount = (systemPrompt?.length ?? 0) + prompt.length;
-      console.info('[smart-llm] generate request', {
-        promptChars: prompt.length,
-        systemChars: systemPrompt?.length ?? 0,
-        totalChars: charCount,
-        longContext: charCount > 32000,
-        maxTokens: opts.maxTokens,
-      });
-    }
-    try {
-      const result = await generateText({
-        model,
-        system: systemPrompt,
-        prompt,
-        ...(opts.maxTokens !== undefined && { maxOutputTokens: opts.maxTokens }),
-        ...(opts.temperature !== undefined && { temperature: opts.temperature }),
-        ...(opts.signal !== undefined && { abortSignal: opts.signal }),
-      });
-      return result.text;
-    } catch (err) {
-      if (import.meta.env?.DEV) {
-        console.error('[smart-llm] generate failed', {
-          name: err instanceof Error ? err.name : 'unknown',
-          message: err instanceof Error ? err.message : String(err),
-          reason: (err as { reason?: string })?.reason,
-          attempts: (err as { attempts?: unknown[] })?.attempts?.length,
-        });
-      }
-      throw err;
-    }
+    const result = await generateText({
+      model,
+      system: systemPrompt,
+      prompt,
+      ...(opts.maxTokens !== undefined && { maxOutputTokens: opts.maxTokens }),
+      ...(opts.temperature !== undefined && { temperature: opts.temperature }),
+      ...(opts.signal !== undefined && { abortSignal: opts.signal }),
+    });
+    return result.text;
   };
 }
 

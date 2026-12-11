@@ -630,10 +630,6 @@ export function applyTopicGate(
   creativityBoost: number,
 ): NameResult[] {
   const filtered = creativityBoost >= 2 ? raw : filterRelevance(raw, idea);
-  if (import.meta.env?.DEV && filtered.length < raw.length) {
-    const dropped = raw.filter((n) => !filtered.includes(n)).map((n) => n.domain);
-    console.info('[domain-finder] dropped off-topic:', dropped);
-  }
   return filtered;
 }
 

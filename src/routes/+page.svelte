@@ -157,12 +157,6 @@
 	const showFindMore = $derived(search.phase === 'done' && search.available.length > 0);
 	const boardIdle = $derived(search.attempts.length === 0 && !search.isWorking);
 	const activeTone = $derived(TONES.find((t) => t.id === toneState.tone) ?? TONES[1]);
-
-	$effect(() => {
-		engine.ensureSelection().then((sel) => {
-			console.log('Engine selection :', sel);
-		});
-	});
 </script>
 
 {#snippet restingBoard()}
