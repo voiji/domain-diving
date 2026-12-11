@@ -29,7 +29,7 @@
     "@lucide/svelte": "^0.546.0",
     "@mlc-ai/web-llm": "^0.2.89",
     "ai": "^7",
-    "local-first-ai": "file:../../smart-llm"
+    "local-first-ai": "^1.0.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.13",
