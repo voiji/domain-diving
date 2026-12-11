@@ -1,51 +1,106 @@
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..900;1,9..144,300..900&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import "./fonts.css";
 @import "tailwindcss";
 
-/* Design tokens — semantic names so components reference meaning, not hex.
-   Each entry under `@theme` becomes a Tailwind utility (bg-paper, text-ink,
-   font-serif, animate-fade-up, etc.). */
+/* Design tokens for the departures-board world. Each entry under `@theme`
+   becomes a Tailwind utility (bg-board, text-chalk, font-cond, and so on). */
 @theme {
-  --color-paper: #f4ede1;
-  --color-ink: #1a1612;
-  --color-rust: #c1432a;
-  --color-moss: #2d6a4f;
-  --color-clay: #f7e3dc;
-  --color-clay-dark: #7a2418;
-  --color-mute: #a8a092;
+  --color-board: #121417;
+  --color-panel: #191c21;
+  --color-tile: #1e2227;
+  --color-raised: #2b3038;
+  --color-tile-top: #23272d;
+  --color-hinge: #121417;
+  --color-line: #2c3139;
+  --color-line-strong: #434a55;
+  --color-chalk: #f1ede4;
+  --color-dim: #a3aab4;
+  --color-faint: #8b939e;
+  --color-amber: #f5b301;
+  --color-amber-soft: #f5b3011f;
+  --color-go: #46d17a;
+  --color-gone: #ef6b63;
+  --color-gone-soft: #ef6b631a;
 
-  --font-serif: 'Fraunces', Georgia, 'Times New Roman', serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-cond: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --font-sans: 'Barlow', ui-sans-serif, system-ui, sans-serif;
 
-  --animate-fade-up: fade-up 0.4s ease-out both;
-  --animate-blink-soft: blink-soft 1s ease-in-out infinite;
-
-  --shadow-block: 4px 4px 0 0 var(--color-ink);
+  --ease-flap: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Aged-paper backdrop with two warm/cool spotlight gradients. */
-@utility paper {
-  background-color: var(--color-paper);
-  background-image:
-    radial-gradient(1200px 500px at 90% -10%, color-mix(in srgb, var(--color-rust) 6%, transparent), transparent 60%),
-    radial-gradient(800px 400px at -10% 110%, color-mix(in srgb, var(--color-moss) 5%, transparent), transparent 60%);
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-board);
+  }
+  body {
+    background: var(--color-board);
+    color: var(--color-chalk);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    caret-color: var(--color-amber);
+    scrollbar-color: var(--color-line-strong) var(--color-board);
+  }
+  ::selection {
+    background: var(--color-amber);
+    color: var(--color-board);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  a {
+    text-underline-offset: 3px;
+  }
 }
 
-/* Faux ink stroke under text — last 2px of background acts as the underline. */
-@utility ink-underline {
-  background-image: linear-gradient(transparent calc(100% - 2px), var(--color-ink) 2px);
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  padding-bottom: 2px;
+/* Board label: condensed caps used for column heads and field labels. */
+@utility board-label {
+  font-family: var(--font-cond);
+  font-weight: 600;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-faint);
 }
 
-/* Variable-font Fraunces benefits from automatic optical sizing. */
-.font-serif { font-optical-sizing: auto; }
-
-@keyframes fade-up {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: translateY(0); }
+/* One split-flap character. The hinge line splits the tile at its middle. */
+@utility flap-tile {
+  display: inline-grid;
+  place-items: center;
+  padding: 0 0.05em;
+  height: 1.34em;
+  margin-right: 1px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to bottom,
+    var(--color-tile-top) 0 calc(50% - 0.5px),
+    var(--color-hinge) calc(50% - 0.5px) calc(50% + 0.5px),
+    var(--color-tile) calc(50% + 0.5px) 100%
+  );
+  line-height: 1;
 }
-@keyframes blink-soft {
-  0%, 50%   { opacity: 1; }
-  51%, 100% { opacity: 0.2; }
+
+@keyframes flap-drop {
+  from { transform: scaleY(0.15); filter: brightness(1.6); }
+  to   { transform: scaleY(1); filter: brightness(1); }
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.25; }
+}
+
+@utility animate-flap {
+  animation: flap-drop 90ms var(--ease-flap) both;
+  transform-origin: 50% 50%;
+}
+@utility animate-pulse-dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-flap,
+  .animate-pulse-dot {
+    animation: none;
+  }
 }

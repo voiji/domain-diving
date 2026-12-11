@@ -1,10 +1,10 @@
 <script lang="ts">
-	// Collapsible "check a specific domain" pill + expanded form + result rows.
-	// Visual language matches the rest of the page (paper, serif headlines, mono chrome).
+	// "Check one name": a collapsible form that checks a typed name or domain
+	// outside of a search, with result rows in the board's language.
 
-	import { Copy, Loader2, Plus, Star, X } from '@lucide/svelte';
+	import { Check, ChevronDown, Copy, Loader2, Star } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
-	import { AdHocCheckStore, type AdHocResult } from '$lib/state/ad-hoc-check.svelte';
+	import { AdHocCheckStore } from '$lib/state/ad-hoc-check.svelte';
 	import type { FavoritesStore } from '$lib/state/favorites.svelte';
 	import RegisterLink from './RegisterLink.svelte';
 
@@ -24,160 +24,141 @@
 	onDestroy(() => ad.dispose());
 
 	function submit() {
+		if (disabled || ad.isChecking || !ad.query.trim()) return;
 		ad.check(allowed);
 	}
 
-	function close() {
-		ad.clear();
-		ad.query = '';
-		expanded = false;
+	function toggle() {
+		if (expanded) {
+			ad.clear();
+			ad.query = '';
+		}
+		expanded = !expanded;
 	}
 
-	function statusChipClass(status: AdHocResult['status']): string {
-		if (status === 'available') return 'text-moss';
-		if (status === 'taken') return 'text-stone-400';
-		return '';
-	}
+	const STATUS_TEXT = {
+		available: 'Available',
+		taken: 'Taken',
+		unknown: 'No answer, try again',
+		error: 'DNS check failed',
+	} as const;
 </script>
 
-{#if !expanded}
+<div class="border-t border-line pt-4">
 	<button
-		onclick={() => (expanded = true)}
-		class="mt-6 inline-flex items-center gap-2 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.25em] text-stone-500 border border-ink/15 hover:text-ink hover:border-ink transition-colors"
+		type="button"
+		onclick={toggle}
+		aria-expanded={expanded}
+		aria-controls="adhoc-panel"
+		class="flex w-full items-center justify-between min-h-8 board-label hover:text-chalk"
 	>
-		<Plus size={11} />
-		check a specific domain
+		Check one name
+		<ChevronDown
+			size={16}
+			class={`transition-transform ${expanded ? 'rotate-180' : ''}`}
+			aria-hidden="true"
+		/>
 	</button>
-{:else}
-	<div class="mt-6 pt-4 border-t border-ink/10 animate-fade-up">
-		<div class="flex items-center justify-between mb-2">
-			<label class="block font-mono text-[10px] uppercase tracking-[0.25em] text-stone-500">
-				check a specific domain
-			</label>
-			<button
-				onclick={close}
-				aria-label="Close"
-				class="text-stone-400 hover:text-ink transition-colors"
-			>
-				<X size={14} />
-			</button>
-		</div>
-		<div class="flex items-end gap-3">
-			<input
-				type="text"
-				bind:value={ad.query}
-				onkeydown={(e) => {
-					if (e.key === 'Enter' && !disabled && !ad.isChecking) submit();
+
+	{#if expanded}
+		<div id="adhoc-panel" class="mt-2">
+			<form
+				class="flex items-stretch gap-2"
+				onsubmit={(e) => {
+					e.preventDefault();
+					submit();
 				}}
-				placeholder="pdfify.io  —  or just  pdfify  for all your TLDs"
-				class="flex-1 bg-transparent border-0 border-b border-ink px-0 py-2 font-serif text-base placeholder:text-stone-400 focus:outline-none"
 			>
-			<button
-				onclick={submit}
-				disabled={disabled || ad.isChecking || !ad.query.trim()}
-				class="inline-flex items-center gap-2 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.2em] border-2 border-ink text-ink transition-all hover:-translate-y-0.5 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:translate-y-0"
-			>
-				{#if ad.isChecking}
-					<Loader2 size={11} class="animate-spin" />
-					checking
-				{:else}
-					check
+				<label for="adhoc-input" class="sr-only">Name or domain to check</label>
+				<input
+					id="adhoc-input"
+					type="text"
+					bind:value={ad.query}
+					placeholder="pdfify.io, or pdfify for all endings"
+					autocomplete="off"
+					spellcheck="false"
+					class="flex-1 min-w-0 min-h-10 rounded-sm bg-board border border-line-strong px-3 text-base text-chalk placeholder:text-faint focus:border-amber focus:outline-none"
+				>
+				<button
+					type="submit"
+					disabled={disabled || ad.isChecking || !ad.query.trim()}
+					class="inline-flex items-center gap-1.5 min-h-10 px-3 rounded-sm border border-line-strong font-cond font-semibold uppercase tracking-[0.06em] text-chalk hover:border-amber hover:text-amber disabled:opacity-40 disabled:hover:border-line-strong disabled:hover:text-chalk transition-colors"
+				>
+					{#if ad.isChecking}
+						<Loader2 size={14} class="animate-spin" aria-hidden="true" />
+						Checking
+					{:else}
+						Check
+					{/if}
+				</button>
+			</form>
+
+			<div aria-live="polite">
+				{#if ad.error}
+					<p class="mt-2 text-sm text-gone">{ad.error}</p>
+				{:else if disabled}
+					<p class="mt-2 text-sm text-faint">You can check a name when the search finishes.</p>
 				{/if}
-			</button>
-		</div>
-		{#if ad.error}
-			<p class="mt-2 font-serif italic text-sm text-clay-dark">{ad.error}</p>
-		{/if}
-		{#if disabled && !ad.error}
-			<p class="mt-2 font-mono text-[10px] uppercase tracking-[0.25em] text-stone-400">
-				waiting for the main search to finish…
-			</p>
-		{/if}
-		{#if ad.results.length > 0}
-			<ul class="mt-4">
-				{#each ad.results as r, i (r.domain)}
-					{@const isAvailable = r.status === 'available'}
-					{@const isError = r.status === 'error'}
-					{@const isUnknown = r.status === 'unknown'}
-					{@const isTaken = r.status === 'taken'}
-					{@const starred = favorites.has(r.domain)}
-					{@const copied = copiedDomain === r.domain}
-					<li
-						class="animate-fade-up py-2 flex items-center gap-3 md:gap-4 border-b border-ink/10"
-						style={`animation-delay: ${Math.min(i, 8) * 25}ms;`}
-					>
-						<button
-							onclick={() => isAvailable && onCopy(r.domain)}
-							disabled={!isAvailable}
-							class={`font-mono text-[15px] text-left shrink-0 transition-opacity ${
-								isAvailable
-									? 'font-medium hover:opacity-70'
-									: isTaken
-										? 'text-stone-400 line-through cursor-default'
-										: 'text-stone-500 cursor-default'
-							}`}
-							title={isAvailable ? 'Copy domain' : undefined}
-						>
-							{r.domain}
-						</button>
-						{#if isAvailable}
-							<span
-								class={`font-mono text-[9px] uppercase tracking-[0.25em] shrink-0 ${statusChipClass(r.status)}`}
-							>
-								available
-							</span>
-						{:else if isTaken}
-							<span
-								class={`font-mono text-[9px] uppercase tracking-[0.25em] shrink-0 ${statusChipClass(r.status)}`}
-							>
-								taken
-							</span>
-						{/if}
-						{#if r.price !== null && isAvailable}
-							<span
-								class="font-mono text-[10px] uppercase tracking-[0.15em] text-stone-400 shrink-0"
-								title="approximate first-year registrar price; confirm at checkout"
-							>
-								~${r.price}/yr
-							</span>
-						{/if}
-						<div class="flex items-center gap-3 shrink-0 ml-auto">
-							{#if isAvailable}
-								{#if copied}
-									<span class="font-mono text-[9px] uppercase tracking-[0.25em] text-stone-500"
-										>copied</span
-									>
-								{/if}
-								<button
-									onclick={() => favorites.toggle({ domain: r.domain, rationale: '' }, '')}
-									class={`inline-flex items-center transition-colors ${starred ? 'text-rust' : 'text-mute'}`}
-									aria-label={starred ? 'Remove from favorites' : 'Save to favorites'}
-									aria-pressed={starred}
-									title={starred ? 'Saved' : 'Save'}
+			</div>
+
+			{#if ad.results.length > 0}
+				<ul class="mt-3">
+					{#each ad.results as r (r.domain)}
+						{@const isAvailable = r.status === 'available'}
+						{@const starred = favorites.has(r.domain)}
+						{@const copied = copiedDomain === r.domain}
+						<li class="py-2 border-b border-line">
+							<div class="flex items-baseline justify-between gap-3">
+								<span
+									class={`font-cond text-lg truncate ${
+										isAvailable ? 'text-chalk' : 'text-faint line-through decoration-gone/70'
+									}`}
 								>
-									<Star size={12} fill={starred ? 'currentColor' : 'none'} />
-								</button>
-								<button
-									onclick={() => onCopy(r.domain)}
-									class="inline-flex items-center font-mono text-stone-400 hover:text-stone-900 transition-colors"
-									aria-label="Copy"
-								>
-									<Copy size={11} />
-								</button>
-								<RegisterLink domain={r.domain} />
-							{/if}
-							{#if isError}
-								<span class="font-mono text-[10px] uppercase tracking-[0.2em] text-clay-dark">
-									couldn't reach DNS
+									{r.domain}
 								</span>
+								<span
+									class={`text-sm shrink-0 ${
+										isAvailable ? 'text-go' : r.status === 'taken' ? 'text-faint' : 'text-dim'
+									}`}
+								>
+									{STATUS_TEXT[r.status]}
+									{#if isAvailable && r.price !== null}
+										<span class="text-dim"> · ~${r.price}</span>
+									{/if}
+								</span>
+							</div>
+							{#if isAvailable}
+								<div class="mt-1 -ml-2 flex items-center gap-1">
+									<button
+										type="button"
+										onclick={() => favorites.toggle({ domain: r.domain, rationale: '' }, '')}
+										class={`inline-grid place-items-center size-8 rounded-sm hover:bg-raised ${starred ? 'text-amber' : 'text-dim hover:text-chalk'}`}
+										aria-label={starred
+											? `Remove ${r.domain} from shortlist`
+											: `Add ${r.domain} to shortlist`}
+										aria-pressed={starred}
+									>
+										<Star size={16} fill={starred ? 'currentColor' : 'none'} aria-hidden="true" />
+									</button>
+									<button
+										type="button"
+										onclick={() => onCopy(r.domain)}
+										class="inline-grid place-items-center size-8 rounded-sm text-dim hover:text-chalk hover:bg-raised"
+										aria-label={copied ? `Copied ${r.domain}` : `Copy ${r.domain}`}
+									>
+										{#if copied}
+											<Check size={16} class="text-go" aria-hidden="true" />
+										{:else}
+											<Copy size={15} aria-hidden="true" />
+										{/if}
+									</button>
+									<RegisterLink domain={r.domain} />
+								</div>
 							{/if}
-							{#if isUnknown}
-								<span class="font-serif italic text-sm text-stone-500"> unknown — try again </span>
-							{/if}
-						</div>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	</div>
-{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	{/if}
+</div>

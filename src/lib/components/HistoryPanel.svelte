@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Clock, Trash2 } from '@lucide/svelte';
+	import { ChevronDown, Trash2 } from '@lucide/svelte';
 	import type { HistoryStore } from '$lib/state/history.svelte';
 	import { type HistorySession, timeAgo } from '$lib/storage';
 
@@ -11,45 +11,44 @@
 	let { history, onLoad }: Props = $props();
 </script>
 
-<details class="mt-8">
+<details class="group border-t border-line pt-4">
 	<summary
-		class="cursor-pointer font-mono text-[10px] uppercase tracking-[0.3em] text-stone-500 hover:text-stone-900 transition-colors flex items-center gap-2"
+		class="flex items-center justify-between min-h-8 cursor-pointer list-none board-label hover:text-chalk [&::-webkit-details-marker]:hidden"
 	>
-		<Clock size={11} />
 		Recent searches · {history.list.length}
+		<ChevronDown size={16} class="transition-transform group-open:rotate-180" aria-hidden="true" />
 	</summary>
-	<ul class="mt-3">
+	<ul class="mt-2">
 		{#each history.list as session (session.id)}
 			{@const availCount = session.attempts.filter((a) => a.status === 'available').length}
-			<li class="py-2 flex items-center gap-3 border-b border-ink/8">
+			<li class="flex items-start gap-2 py-2 border-b border-line">
 				<button
+					type="button"
 					onclick={() => onLoad(session)}
-					class="flex-1 min-w-0 text-left hover:opacity-70 transition-opacity"
-					title="Reopen this search"
+					class="flex-1 min-w-0 text-left rounded-sm hover:text-amber"
 				>
-					<div class="font-serif italic text-[14px] truncate">"{session.idea}"</div>
-					<div class="font-mono text-[10px] uppercase tracking-[0.2em] text-stone-400 mt-0.5">
+					<span class="block text-sm leading-snug line-clamp-2">{session.idea}</span>
+					<span class="block mt-0.5 text-xs text-faint">
 						{timeAgo(session.endedAt)}
 						· {availCount} available · {session.attempts.length} tried
-					</div>
+					</span>
 				</button>
 				<button
+					type="button"
 					onclick={() => history.remove(session.id)}
-					class="inline-flex items-center text-stone-400 hover:text-stone-900 transition-colors shrink-0"
-					aria-label="Delete from history"
-					title="Delete"
+					class="inline-grid place-items-center size-8 shrink-0 rounded-sm text-faint hover:text-gone hover:bg-raised"
+					aria-label="Delete search: {session.idea}"
 				>
-					<Trash2 size={12} />
+					<Trash2 size={14} aria-hidden="true" />
 				</button>
 			</li>
 		{/each}
-		<li class="pt-3">
-			<button
-				onclick={history.clear}
-				class="font-mono text-[10px] uppercase tracking-[0.25em] text-stone-400 hover:text-stone-900 transition-colors"
-			>
-				clear all history
-			</button>
-		</li>
 	</ul>
+	<button
+		type="button"
+		onclick={history.clear}
+		class="mt-2 min-h-6 text-xs text-faint hover:text-gone underline-offset-2 hover:underline"
+	>
+		Clear all recent searches
+	</button>
 </details>
